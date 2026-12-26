@@ -1,0 +1,76 @@
+# Policy & Suite Configuration (D5: policy dates and suites are config, never hardcoded)
+schema_version: "1.0"
+policy_version: "2026.10-nist-ir-8547"
+
+# Reference standards timeline (editable configuration, not hard-coded forecasts)
+timeline:
+  deprecation_year: 2030
+  disallowed_year: 2035
+  source: "NIST IR 8547 (final, Oct 2026)"
+
+# Default HNDL triage inputs (user-editable per scan; never presented as forecasts)
+hndl_defaults:
+  data_lifetime_years: 7
+  migration_years: 2
+  crqc_horizon_years: 10
+
+# Crypto-agility suite registry
+suites:
+  V1:
+    id: "V1"
+    status: "default"
+    classification: "hybrid"
+    description: "Hybrid PQ envelope (X-Wing HPKE) with quantum-safe signature (ML-DSA-65)"
+    hpke:
+      kem: "X-Wing"
+      kem_id: "0x647A"
+      kdf: "HKDF-SHA256"
+      kdf_id: "0x0001"
+      aead: "AES-256-GCM"
+      aead_id: "0x0002"
+    signature:
+      algorithm: "ML-DSA-65"
+      supports_context: true
+      manifest_context: "pqc-vault/manifest/v1"
+    chunk_size_bytes: 1048576
+
+  C1:
+    id: "C1"
+    status: "legacy"
+    classification: "quantum_vulnerable"
+    description: "Classical envelope (DHKEM-X25519 HPKE) with Ed25519 signature (legacy/migration demo)"
+    hpke:
+      kem: "DHKEM-X25519"
+      kem_id: "0x0020"
+      kdf: "HKDF-SHA256"
+      kdf_id: "0x0001"
+      aead: "AES-256-GCM"
+      aead_id: "0x0002"
+    signature:
+      algorithm: "Ed25519"
+      supports_context: false
+      manifest_context: "pqc-vault/manifest/v1"
+    chunk_size_bytes: 1048576
+
+# Readiness score heuristic weights (TRD §5)
+scoring:
+  weights:
+    high: 5
+    medium: 3
+    low: 1
+
+# Policy gate rules (used by cli/pqc_scan in S5/S6)
+gate:
+  fail_on_new_classes:
+    - "quantum_vulnerable"
+    - "classically_weak"
+  allow_unknown: true
+  allowed_tls_ports:
+    - 443
+    - 8443
+    - 8444
+  self_scan_allowlist:
+    - "localhost:8443"
+    - "localhost:8444"
+    - "caddy:8443"
+    - "caddy:8444"

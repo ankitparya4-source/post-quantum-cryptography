@@ -1,0 +1,21 @@
+# Secrets & environment (never commit!)
+infra/docker/*.secret
+.env
+*.env
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.db
+
+# Node / Vite
+web/node_modules/
+web/dist/
+
+# Temp / generated scan outputs
+*.sarif
+*.log
+tests/interop/*.json

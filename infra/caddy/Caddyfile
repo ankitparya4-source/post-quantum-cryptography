@@ -1,0 +1,48 @@
+# Hybrid TLS Edge (A2 / F12, TRD §2)
+# :8443 -> x25519mlkem768 hybrid with x25519 fallback (serves platform API)
+# :8444 -> x25519 classical-only comparison listener (NO user data)
+
+{
+	auto_https disable_redirects
+	local_certs
+}
+
+https://localhost:8443 {
+	tls internal {
+		protocols tls1.3
+		curves x25519mlkem768 x25519
+	}
+
+	header {
+		X-TLS-Listener "hybrid-8443"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		Permissions-Policy "geolocation=(), microphone=(), camera=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+		-Server
+	}
+
+	reverse_proxy backend:8000 {
+		transport http {
+			read_buffer 65536
+		}
+	}
+}
+
+https://localhost:8444 {
+	tls internal {
+		protocols tls1.3
+		curves x25519
+	}
+
+	header {
+		Content-Type "application/json"
+		X-TLS-Listener "classical-demo-8444"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	respond `{"listener":"classical-demo","port":8444,"curves":["X25519"],"user_data":false,"note":"Comparison endpoint only; no vault or auth data served."}` 200
+}

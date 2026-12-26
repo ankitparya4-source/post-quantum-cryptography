@@ -1,0 +1,53 @@
+export { jcsCanonicalize } from "./jcs";
+export {
+  CHUNK_NONCE_SIZE,
+  CHUNK_SIZE_BYTES,
+  MANIFEST_CONTEXT,
+  buildChunkNonce,
+  buildEnvelopeAad,
+  buildHpkeInfo,
+  base64ToBytes,
+  bytesToBase64,
+  bytesToHex,
+  computeUserFingerprint,
+  concatBytes,
+  hexToBytes,
+  prepareManifestSigningInput,
+  sha256Hex,
+  type ManifestRecipient,
+  type SuiteId,
+  type VaultManifest,
+} from "./envelope";
+export {
+  ContextNotSupportedError,
+  createSuiteProviders,
+  type BrowserHPKEProvider,
+  type BrowserSignatureProvider,
+  type RawKeyPair,
+} from "./providers";
+export {
+  IntegrityCheckError,
+  KeyChangeBlockedError,
+  RecipientTrustStore,
+  decryptAndVerifyFile,
+  encryptAndSignFile,
+  generateRecoveryCode,
+  generateVaultIdentity,
+  recoverVaultIdentity,
+  unlockVaultIdentity,
+  type Argon2Params,
+  type EncryptedFilePackage,
+  type FileMetadata,
+  type ProtectedKeyBundle,
+  type RecipientPublicKey,
+  type VaultIdentity,
+} from "./vault";
+export {
+  MigrationBatchRunner,
+  reencryptFileToSuite,
+  rewrapManifestToSuite,
+  type MigrationItemState,
+  type MigrationMode,
+  type MigrationStatus,
+  type RewrapResult,
+} from "./migration";

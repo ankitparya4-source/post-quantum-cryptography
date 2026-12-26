@@ -1,0 +1,28 @@
+[project]
+name = "pqc-platform-backend"
+version = "0.1.0"
+description = "PQC Security & Crypto-Agility Platform backend (S1 Core)"
+requires-python = ">=3.15"
+dependencies = [
+    "cryptography==51.0.1",
+    "argon2-cffi==25.1.0",
+    "pyyaml>=6.0.2,<7",
+    "fastapi>=0.115.0,<1",
+    "pydantic>=2.10.0,<3",
+    "uvicorn[standard]>=0.34.0,<1",
+    "sqlalchemy[asyncio]>=2.0.36,<3",
+    "asyncpg>=0.30.0,<1",
+    "alembic>=1.14.0,<2",
+    "aiosqlite>=0.20.0,<1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0,<9",
+    "httpx>=0.28.0,<1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["../tests", "tests"]
+pythonpath = ["."]
+addopts = "-ra -q"

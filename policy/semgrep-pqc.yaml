@@ -1,0 +1,54 @@
+rules:
+  - id: pqc-weak-hash-md5
+    pattern: hashlib.md5(...)
+    message: "MD5 is classically weak (collision attacks) — migrate to SHA-256/SHA-3."
+    severity: ERROR
+    languages: [python]
+    metadata:
+      pqc_class: classically_weak
+      algorithm: MD5
+
+  - id: pqc-weak-hash-sha1
+    pattern: hashlib.sha1(...)
+    message: "SHA-1 is classically weak (collision attacks) — migrate to SHA-256/SHA-3."
+    severity: ERROR
+    languages: [python]
+    metadata:
+      pqc_class: classically_weak
+      algorithm: SHA-1
+
+  - id: pqc-quantum-vuln-rsa
+    pattern: rsa.generate_private_key(...)
+    message: "RSA key generation is quantum-vulnerable (Shor's algorithm). Prefer ML-KEM/X-Wing or ML-DSA."
+    severity: WARNING
+    languages: [python]
+    metadata:
+      pqc_class: quantum_vulnerable
+      algorithm: RSA
+
+  - id: pqc-quantum-vuln-ec
+    pattern: ec.generate_private_key(...)
+    message: "Elliptic-curve cryptography is quantum-vulnerable (Shor's algorithm)."
+    severity: WARNING
+    languages: [python]
+    metadata:
+      pqc_class: quantum_vulnerable
+      algorithm: ECDSA/ECDH
+
+  - id: pqc-quantum-vuln-x25519
+    pattern: x25519.X25519PrivateKey.generate(...)
+    message: "X25519 key agreement is exposed to Harvest-Now-Decrypt-Later — prefer X-Wing (ML-KEM-768+X25519)."
+    severity: WARNING
+    languages: [python]
+    metadata:
+      pqc_class: quantum_vulnerable
+      algorithm: X25519
+
+  - id: pqc-quantum-vuln-ed25519
+    pattern: ed25519.Ed25519PrivateKey.generate(...)
+    message: "Ed25519 signatures are quantum-vulnerable — plan migration to ML-DSA-65."
+    severity: INFO
+    languages: [python]
+    metadata:
+      pqc_class: quantum_vulnerable
+      algorithm: Ed25519

@@ -1,0 +1,83 @@
+# One-command local stack (N5, TRD §1)
+# Note: generate a 32-byte base64 KEK secret file first:
+#   infra/docker/kek.secret (never commit secrets!)
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: pqc
+      POSTGRES_USER: pqc
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pqc -d pqc"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+    environment:
+      DATABASE_URL: postgresql+asyncpg://pqc:${DB_PASSWORD}@postgres:5432/pqc
+      REDIS_URL: redis://redis:6379/0
+      PQC_KEK_PATH: /run/secrets/pqc_kek
+      ALLOWED_ORIGINS: https://localhost:8443
+      VAULT_BLOB_DIR: /data/blobs
+    secrets:
+      - pqc_kek
+    volumes:
+      - blobs:/data/blobs
+    command:
+      - uvicorn
+      - app.main:create_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --h11-max-incomplete-event-size
+      - "65536"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2.10-alpine
+    ports:
+      - "8443:8443"
+      - "8444:8444"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+
+secrets:
+  pqc_kek:
+    file: ./infra/docker/kek.secret
+  db_password:
+    file: ./infra/docker/db_password.secret
+
+volumes:
+  pgdata:
+  blobs:
+  caddy_data:
+  caddy_config:
