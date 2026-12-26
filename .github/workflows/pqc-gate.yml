@@ -19,7 +19,7 @@ jobs:
       - name: Install backend dependencies
         run: pip install -e "./backend[dev]"
       - name: Run S1-S6 backend tests
-        run: pytest -v tests/vectors tests/e2e
+        run: python -m pytest -v tests/vectors tests/e2e
       - name: Run pqc-scan CBOM policy gate
         run: |
           PYTHONPATH=cli:backend python -m pqc_scan \
