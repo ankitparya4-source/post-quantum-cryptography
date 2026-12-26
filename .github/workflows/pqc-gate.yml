@@ -8,6 +8,9 @@ on:
 jobs:
   pqc-policy-gate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,10 +25,11 @@ jobs:
           PYTHONPATH=cli:backend python -m pqc_scan \
             --policy policy/policy.yaml \
             --target backend/app \
+            --baseline policy/baseline-cbom.json \
             --sarif pqc-results.sarif
       - name: Upload SARIF results
-        if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        if: always() && hashFiles('pqc-results.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: pqc-results.sarif
 

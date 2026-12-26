@@ -1,0 +1,1339 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "serialNumber": "urn:uuid:41564dc5-747f-4257-90d0-01b95e5b2375",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-26T15:51:31.542217+00:00",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "pqc-platform-scanner",
+          "version": "0.1.0"
+        }
+      ]
+    },
+    "component": {
+      "type": "application",
+      "name": "backend/app"
+    },
+    "properties": [
+      {
+        "name": "pqc:scan_type",
+        "value": "repo"
+      },
+      {
+        "name": "pqc:policy_version",
+        "value": "2026.10-nist-ir-8547"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-1",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "auth/service.py:51",
+            "additionalContext": "SHA-2 family hash remains acceptable under Grover's bound"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "symmetric_ok"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.9"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.hash.sha2"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-2",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "benchmark/runner.py:26",
+            "additionalContext": "SHA-2 family hash remains acceptable under Grover's bound"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "symmetric_ok"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.9"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.hash.sha2"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-3",
+      "name": "RSA-2048",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "benchmark/runner.py:139",
+            "additionalContext": "RSA public-key cryptography is vulnerable to Shor's algorithm"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "quantum_vulnerable"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "high"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.rsa.keygen"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-4",
+      "name": "Ed25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "benchmark/runner.py:166",
+            "additionalContext": "Ed25519 signatures are quantum-vulnerable (not HNDL)"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "quantum_vulnerable"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "medium"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.ed25519.keygen"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-5",
+      "name": "X25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "benchmark/runner.py:178",
+            "additionalContext": "X25519 key agreement is vulnerable to HNDL / Shor's algorithm"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "quantum_vulnerable"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "high"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.x25519.keygen"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-6",
+      "name": "X25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "benchmark/runner.py:180",
+            "additionalContext": "X25519 key agreement is vulnerable to HNDL / Shor's algorithm"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "quantum_vulnerable"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "high"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.x25519.keygen"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-7",
+      "name": "RSA",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "benchmark/runner.py:160",
+            "additionalContext": "RSA public-key cryptography is vulnerable to Shor's algorithm"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "quantum_vulnerable"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "high"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.rsa.keygen"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-8",
+      "name": "Ed25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "benchmark/runner.py:174",
+            "additionalContext": "Ed25519 signatures are quantum-vulnerable (not HNDL)"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "quantum_vulnerable"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "medium"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.ed25519.keygen"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-9",
+      "name": "X25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "benchmark/runner.py:186",
+            "additionalContext": "X25519 key agreement is vulnerable to HNDL / Shor's algorithm"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "quantum_vulnerable"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "high"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.x25519.keygen"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-10",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/envelope.py:74",
+            "additionalContext": "SHA-2 family hash remains acceptable under Grover's bound"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "symmetric_ok"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.9"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.hash.sha2"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-11",
+      "name": "AES-GCM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/keystore.py:28",
+            "additionalContext": "Modern AEAD cipher (quantum-resistant at 256-bit key sizes)"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "symmetric_ok"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.9"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.symmetric.aead"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-12",
+      "name": "ML-KEM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:54",
+            "additionalContext": "Post-quantum ML-KEM (FIPS 203)"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "pqc"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.pqc.mlkem"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-13",
+      "name": "X-Wing (ML-KEM-768+X25519)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:56",
+            "additionalContext": "Hybrid PQ/classical key establishment"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.pqc.hybrid_kem"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-14",
+      "name": "X-Wing (ML-KEM-768+X25519)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:60",
+            "additionalContext": "Hybrid PQ/classical key establishment"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.pqc.hybrid_kem"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-15",
+      "name": "X-Wing (ML-KEM-768+X25519)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:61",
+            "additionalContext": "Hybrid PQ/classical key establishment"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.pqc.hybrid_kem"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-16",
+      "name": "ML-KEM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:46",
+            "additionalContext": "Post-quantum ML-KEM (FIPS 203)"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "pqc"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.pqc.mlkem"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-17",
+      "name": "X-Wing (ML-KEM-768+X25519)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:91",
+            "additionalContext": "Hybrid PQ/classical key establishment"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.pqc.hybrid_kem"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-18",
+      "name": "X-Wing (ML-KEM-768+X25519)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:104",
+            "additionalContext": "Hybrid PQ/classical key establishment"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.pqc.hybrid_kem"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-19",
+      "name": "X-Wing (ML-KEM-768+X25519)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:119",
+            "additionalContext": "Hybrid PQ/classical key establishment"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.pqc.hybrid_kem"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-20",
+      "name": "X25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:151",
+            "additionalContext": "X25519 key agreement is vulnerable to HNDL / Shor's algorithm"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "quantum_vulnerable"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "high"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.x25519.keygen"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-21",
+      "name": "Ed25519",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:282",
+            "additionalContext": "Ed25519 signatures are quantum-vulnerable (not HNDL)"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "quantum_vulnerable"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "medium"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.ed25519.keygen"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-22",
+      "name": "RSA-2048",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:317",
+            "additionalContext": "RSA public-key cryptography is vulnerable to Shor's algorithm"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "quantum_vulnerable"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "high"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.rsa.keygen"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-23",
+      "name": "X-Wing (ML-KEM-768+X25519)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:356",
+            "additionalContext": "Hybrid PQ/classical key establishment"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "hybrid"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.pqc.hybrid_kem"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-24",
+      "name": "ML-DSA",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:364",
+            "additionalContext": "Post-quantum ML-DSA (FIPS 204)"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "pqc"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.pqc.mldsa"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-25",
+      "name": "ML-KEM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:76",
+            "additionalContext": "Post-quantum ML-KEM (FIPS 203)"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "pqc"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.pqc.mlkem"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-26",
+      "name": "ML-KEM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "crypto/providers.py:93",
+            "additionalContext": "Post-quantum ML-KEM (FIPS 203)"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "pqc"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.95"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.pqc.mlkem"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-27",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "vault/blob_store.py:35",
+            "additionalContext": "SHA-2 family hash remains acceptable under Grover's bound"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "symmetric_ok"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.9"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.hash.sha2"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-28",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "vault/blob_store.py:38",
+            "additionalContext": "SHA-2 family hash remains acceptable under Grover's bound"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "symmetric_ok"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.9"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.hash.sha2"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-29",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "vault/blob_store.py:53",
+            "additionalContext": "SHA-2 family hash remains acceptable under Grover's bound"
+          }
+        ]
+      },
+      "properties": [
+        {
+          "name": "pqc:class",
+          "value": "symmetric_ok"
+        },
+        {
+          "name": "pqc:severity",
+          "value": "low"
+        },
+        {
+          "name": "pqc:confidence",
+          "value": "0.9"
+        },
+        {
+          "name": "pqc:rule",
+          "value": "py.hash.sha2"
+        },
+        {
+          "name": "pqc:hndl",
+          "value": "false"
+        },
+        {
+          "name": "pqc:untested",
+          "value": "false"
+        }
+      ]
+    }
+  ]
+}
