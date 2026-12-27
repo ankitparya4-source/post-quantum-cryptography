@@ -19,3 +19,7 @@ web/dist/
 *.sarif
 *.log
 tests/interop/*.json
+
+# Local agentic / tool metadata
+.serena/
+.planning/

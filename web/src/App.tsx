@@ -14,6 +14,7 @@ import {
   KeyChangeBlockedError,
   RecipientTrustStore,
   base64ToBytes,
+  verifySignerKeyBinding,
   type SuiteId,
   type VaultIdentity,
 } from "./crypto";
@@ -489,6 +490,22 @@ export default function App() {
         setErrorBox({ title: detail.title ?? "Fetch failed", detail: detail.detail, error_id: detail.error_id });
         return;
       }
+      const ownerSigPk = base64ToBytes(detail.owner_sig_pk_b64);
+      try {
+        await verifySignerKeyBinding({
+          trustStore,
+          ownerId: String(detail.owner_id),
+          expectedOwnerFpr: String(detail.manifest.owner_fpr),
+          ownerSigPublicKey: ownerSigPk,
+          selfIdentity: vaultIdentity,
+        });
+      } catch (err) {
+        setErrorBox({
+          title: "Signer key verification failed. Nothing was saved.",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
       const chunks: Uint8Array[] = [];
       for (let i = 0; i < detail.manifest.chunks.length; i++) {
         const chRes = await fetch(`/api/v1/files/${fileId}/chunks/${i}`, { headers: authHeaders() });
@@ -502,7 +519,7 @@ export default function App() {
         id: Date.now(),
         type: "decrypt",
         identity: vaultIdentity,
-        ownerSigPublicKey: base64ToBytes(detail.owner_sig_pk_b64),
+        ownerSigPublicKey: ownerSigPk,
         manifest: detail.manifest,
         signature: base64ToBytes(detail.signature_b64),
         chunks,
@@ -633,7 +650,6 @@ export default function App() {
         setErrorBox({ title: detail.title ?? "File fetch failed", detail: detail.detail, error_id: detail.error_id });
         return;
       }
-      const etag = detailRes.headers.get("ETag") ?? detail.etag;
       const remaining: Array<{ fpr: string; kemPublicKey: Uint8Array }> = [];
       for (const r of detail.manifest.recipients as Array<{ fpr: string }>) {
         if (r.fpr === revokeFpr || r.fpr === vaultIdentity.fpr) continue;
@@ -643,30 +659,53 @@ export default function App() {
           remaining.push({ fpr: rk.fpr, kemPublicKey: base64ToBytes(rk.kem_pk_b64) });
         }
       }
-      const rw = await runWorker({
+      const chunks: Uint8Array[] = [];
+      for (let i = 0; i < detail.manifest.chunks.length; i++) {
+        const cRes = await fetch(`/api/v1/files/${fileId}/chunks/${i}`, { headers: authHeaders() });
+        if (!cRes.ok) {
+          setErrorBox({ title: "Revoke aborted", detail: `Missing chunk ${i}. Original version kept.` });
+          return;
+        }
+        chunks.push(new Uint8Array(await cRes.arrayBuffer()));
+      }
+      const re = await runWorker({
         id: Date.now(),
-        type: "rewrap",
+        type: "reencrypt",
         legacyOwner: vaultIdentity,
         targetOwner: vaultIdentity,
         legacyManifest: detail.manifest,
         legacySignature: base64ToBytes(detail.signature_b64),
+        legacyChunks: chunks,
         targetRecipients: remaining,
       });
-      if (!rw.ok || rw.type !== "rewrap") {
-        setErrorBox({ title: "Revoke re-sign failed", detail: !rw.ok ? rw.error : "Worker error" });
+      if (!re.ok || re.type !== "reencrypt") {
+        setErrorBox({ title: "Revoke re-encryption failed", detail: !re.ok ? re.error : "Worker error" });
         return;
       }
-      const revRes = await fetch(`/api/v1/files/${fileId}/revisions`, {
+      const newV = re.manifest.version;
+      for (let i = 0; i < re.chunks.length; i++) {
+        const up = await fetch(`/api/v1/files/${fileId}/v/${newV}/chunks/${i}`, {
+          method: "PUT",
+          headers: authHeaders({ "Content-Type": "application/octet-stream" }),
+          body: re.chunks[i] as unknown as BodyInit,
+        });
+        if (!up.ok) {
+          setErrorBox({ title: "Revoke chunk upload failed", detail: `Upload v${newV} chunk ${i} failed. Original version kept.` });
+          return;
+        }
+      }
+      const cm = await fetch(`/api/v1/files/${fileId}/v/${newV}/commit`, {
         method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json", "If-Match": etag }),
-        body: JSON.stringify({ manifest: rw.manifest, signature: rw.signatureB64 }),
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ manifest: re.manifest, signature: re.signatureB64 }),
       });
-      if (!revRes.ok) {
-        const err = await revRes.json();
-        setErrorBox({ title: err.title ?? "Revoke rejected", detail: err.detail, error_id: err.error_id });
+      if (!cm.ok) {
+        const err = await cm.json();
+        setErrorBox({ title: err.title ?? "Revoke commit failed", detail: err.detail, error_id: err.error_id });
         return;
       }
-      setInfoNotice(`Revoked ${revokeFpr.slice(0, 12)}… (future access blocked; previously downloaded copies stay exposed).`);
+      await fetch(`/api/v1/files/${fileId}/v/${detail.version}`, { method: "DELETE", headers: authHeaders() });
+      setInfoNotice(`Revoked ${revokeFpr.slice(0, 12)}… with a fresh DEK (v${newV}); purged v${detail.version}. Previously downloaded copies remain exposed.`);
       await loadFiles();
       await handleSelectFileRow(fileId);
     } finally {

@@ -124,4 +124,58 @@ describe("Suite migration C1 -> V1 (A1 / F11)", () => {
     expect(calls).toEqual(["f2"]);
     expect(runner.items[1]!.status).toBe("done");
   });
+
+  it("rotates DEK on recipient revocation via re-encrypt so revoked user cannot decrypt v2 (FIX-02)", async () => {
+    const alice = (await generateVaultIdentity("V1", "alice-rev-pass!", TEST_KDF)).identity;
+    const bob = (await generateVaultIdentity("V1", "bob-rev-pass!!", TEST_KDF)).identity;
+    const carol = (await generateVaultIdentity("V1", "carol-rev-pass!", TEST_KDF)).identity;
+
+    const pt = new TextEncoder().encode("shared secret revoked from bob");
+    const v1 = await encryptAndSignFile({
+      owner: alice,
+      fileId: "revoke-001",
+      plaintext: pt,
+      metadata: { filename: "team.txt", mimeType: "text/plain" },
+      recipients: [
+        { fpr: bob.fpr, kemPublicKey: bob.kemPublicKey },
+        { fpr: carol.fpr, kemPublicKey: carol.kemPublicKey },
+      ],
+    });
+    expect(v1.manifest.recipients.length).toBe(3);
+
+    // revoke bob by re-encrypting with fresh DEK for remaining recipients (carol)
+    const v2 = await reencryptFileToSuite({
+      legacyOwner: alice,
+      targetOwner: alice,
+      legacyManifest: v1.manifest,
+      legacySignature: v1.signature,
+      legacyChunks: v1.chunks,
+      targetRecipients: [{ fpr: carol.fpr, kemPublicKey: carol.kemPublicKey }],
+    });
+
+    expect(v2.manifest.version).toBe(2);
+    expect(v2.manifest.chunks[0]).not.toBe(v1.manifest.chunks[0]);
+    expect(v2.manifest.recipients.map((r) => r.fpr)).not.toContain(bob.fpr);
+
+    // carol still decrypts v2
+    const decCarol = await decryptAndVerifyFile({
+      recipient: carol,
+      ownerSigPublicKey: alice.sigPublicKey,
+      manifest: v2.manifest,
+      signature: v2.signature,
+      chunks: v2.chunks,
+    });
+    expect(new TextDecoder().decode(decCarol.plaintext)).toBe("shared secret revoked from bob");
+
+    // bob is rejected on v2
+    await expect(
+      decryptAndVerifyFile({
+        recipient: bob,
+        ownerSigPublicKey: alice.sigPublicKey,
+        manifest: v2.manifest,
+        signature: v2.signature,
+        chunks: v2.chunks,
+      })
+    ).rejects.toThrow();
+  });
 });

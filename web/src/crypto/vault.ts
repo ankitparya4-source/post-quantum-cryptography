@@ -536,3 +536,25 @@ export class RecipientTrustStore {
     this.pins.set(userId, newFpr);
   }
 }
+
+/** Verify signer public key matches local identity (self-owned) or pinned remote owner key. */
+export async function verifySignerKeyBinding(params: {
+  trustStore: RecipientTrustStore;
+  ownerId: string;
+  expectedOwnerFpr: string;
+  ownerSigPublicKey: Uint8Array;
+  selfIdentity: VaultIdentity;
+}): Promise<"self" | "pinned" | "trusted"> {
+  if (params.expectedOwnerFpr === params.selfIdentity.fpr) {
+    const expected = bytesToHex(params.selfIdentity.sigPublicKey);
+    const actual = bytesToHex(params.ownerSigPublicKey);
+    if (actual !== expected) {
+      throw new IntegrityCheckError(
+        "Server returned a signing public key that does not match your unlocked identity."
+      );
+    }
+    return "self";
+  }
+  const sigFpr = await sha256Hex(params.ownerSigPublicKey);
+  return params.trustStore.pinOrVerify(`signer:${params.ownerId}`, sigFpr);
+}

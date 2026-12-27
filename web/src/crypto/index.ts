@@ -35,6 +35,7 @@ export {
   generateVaultIdentity,
   recoverVaultIdentity,
   unlockVaultIdentity,
+  verifySignerKeyBinding,
   type Argon2Params,
   type EncryptedFilePackage,
   type FileMetadata,

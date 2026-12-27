@@ -9,6 +9,7 @@ import {
   generateVaultIdentity,
   recoverVaultIdentity,
   unlockVaultIdentity,
+  verifySignerKeyBinding,
 } from "./index";
 
 // Use reduced memory only inside unit tests for speed; production default is 64 MiB, t=3.
@@ -142,6 +143,62 @@ describe("E2EE chunked encrypt/sign/verify/decrypt (F8) & pinning (F9)", () => {
     expect(() => store.pinOrVerify("bob", "bb".repeat(32))).toThrow(KeyChangeBlockedError);
     store.confirmKeyChange("bob", "bb".repeat(32));
     expect(store.pinOrVerify("bob", "bb".repeat(32))).toBe("trusted");
+  });
+
+  it("verifies self-owned signer key and pins remote owner signer key on download (FIX-01)", async () => {
+    const alice = (await generateVaultIdentity("V1", "alice-signer-pass!", TEST_KDF)).identity;
+    const bob = (await generateVaultIdentity("V1", "bob-signer-pass!!", TEST_KDF)).identity;
+    const eve = (await generateVaultIdentity("V1", "eve-signer-pass!!", TEST_KDF)).identity;
+    const store = new RecipientTrustStore();
+
+    // self-owned file must match unlocked identity signing key
+    expect(
+      await verifySignerKeyBinding({
+        trustStore: store,
+        ownerId: "alice",
+        expectedOwnerFpr: alice.fpr,
+        ownerSigPublicKey: alice.sigPublicKey,
+        selfIdentity: alice,
+      })
+    ).toBe("self");
+    await expect(
+      verifySignerKeyBinding({
+        trustStore: store,
+        ownerId: "alice",
+        expectedOwnerFpr: alice.fpr,
+        ownerSigPublicKey: eve.sigPublicKey,
+        selfIdentity: alice,
+      })
+    ).rejects.toThrow(IntegrityCheckError);
+
+    // remote owner key is pinned on first use and blocked if substituted
+    expect(
+      await verifySignerKeyBinding({
+        trustStore: store,
+        ownerId: "alice",
+        expectedOwnerFpr: alice.fpr,
+        ownerSigPublicKey: alice.sigPublicKey,
+        selfIdentity: bob,
+      })
+    ).toBe("pinned");
+    expect(
+      await verifySignerKeyBinding({
+        trustStore: store,
+        ownerId: "alice",
+        expectedOwnerFpr: alice.fpr,
+        ownerSigPublicKey: alice.sigPublicKey,
+        selfIdentity: bob,
+      })
+    ).toBe("trusted");
+    await expect(
+      verifySignerKeyBinding({
+        trustStore: store,
+        ownerId: "alice",
+        expectedOwnerFpr: alice.fpr,
+        ownerSigPublicKey: eve.sigPublicKey,
+        selfIdentity: bob,
+      })
+    ).rejects.toThrow(KeyChangeBlockedError);
   });
 
   it("10 MB V1 encrypt + sign stays under PRD §5 2s target", async () => {

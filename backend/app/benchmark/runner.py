@@ -12,7 +12,10 @@ import math
 import os
 import platform
 import random
-import resource
+try:
+    import resource
+except ImportError:
+    resource = None  # windows has no posix resource module
 import ssl
 import time
 from dataclasses import asdict, dataclass
@@ -105,7 +108,7 @@ def _measure(
             out_bytes = res
     cpu_end = time.process_time_ns()
     samples.sort()
-    rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss if resource is not None else 0
     return OperationResult(
         algorithm=algorithm,
         security_category=SECURITY_CATEGORY[algorithm],

@@ -1,4 +1,9 @@
-"""S1 Core unit, negative, and startup capability tests."""
+"""S1 Core round-trip, contract, and negative tamper tests.
+
+Note: These tests verify provider contracts, byte sizes, and fail-closed tamper
+rejection via round-trips. Published external specification KAT vectors live in
+`tests/vectors/test_external_kats.py`.
+"""
 
 from __future__ import annotations
 
