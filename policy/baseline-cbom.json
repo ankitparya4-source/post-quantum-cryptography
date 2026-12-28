@@ -88,7 +88,7 @@
       "evidence": {
         "occurrences": [
           {
-            "location": "benchmark/runner.py:26",
+            "location": "benchmark/runner.py:29",
             "additionalContext": "SHA-2 family hash remains acceptable under Grover's bound"
           }
         ]
@@ -133,7 +133,7 @@
       "evidence": {
         "occurrences": [
           {
-            "location": "benchmark/runner.py:139",
+            "location": "benchmark/runner.py:142",
             "additionalContext": "RSA public-key cryptography is vulnerable to Shor's algorithm"
           }
         ]
@@ -178,7 +178,7 @@
       "evidence": {
         "occurrences": [
           {
-            "location": "benchmark/runner.py:166",
+            "location": "benchmark/runner.py:169",
             "additionalContext": "Ed25519 signatures are quantum-vulnerable (not HNDL)"
           }
         ]
@@ -223,7 +223,7 @@
       "evidence": {
         "occurrences": [
           {
-            "location": "benchmark/runner.py:178",
+            "location": "benchmark/runner.py:181",
             "additionalContext": "X25519 key agreement is vulnerable to HNDL / Shor's algorithm"
           }
         ]
@@ -268,7 +268,7 @@
       "evidence": {
         "occurrences": [
           {
-            "location": "benchmark/runner.py:180",
+            "location": "benchmark/runner.py:183",
             "additionalContext": "X25519 key agreement is vulnerable to HNDL / Shor's algorithm"
           }
         ]
@@ -313,7 +313,7 @@
       "evidence": {
         "occurrences": [
           {
-            "location": "benchmark/runner.py:160",
+            "location": "benchmark/runner.py:163",
             "additionalContext": "RSA public-key cryptography is vulnerable to Shor's algorithm"
           }
         ]
@@ -358,7 +358,7 @@
       "evidence": {
         "occurrences": [
           {
-            "location": "benchmark/runner.py:174",
+            "location": "benchmark/runner.py:177",
             "additionalContext": "Ed25519 signatures are quantum-vulnerable (not HNDL)"
           }
         ]
@@ -403,7 +403,7 @@
       "evidence": {
         "occurrences": [
           {
-            "location": "benchmark/runner.py:186",
+            "location": "benchmark/runner.py:189",
             "additionalContext": "X25519 key agreement is vulnerable to HNDL / Shor's algorithm"
           }
         ]
