@@ -12,6 +12,7 @@ import math
 import platform
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select
@@ -91,9 +92,22 @@ class TelemetryService:
                 raise
         return len(rows)
 
-    async def aggregates(self, session: AsyncSession) -> list[dict[str, Any]]:
+    async def aggregates(
+        self,
+        session: AsyncSession,
+        *,
+        since_hours: int = 24,
+        max_rows: int = 5000,
+    ) -> list[dict[str, Any]]:
         await self.flush()
-        result = await session.execute(select(TelemetryRecord))
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=max(1, min(720, since_hours)))
+        bounded_limit = max(1, min(20000, max_rows))
+        result = await session.execute(
+            select(TelemetryRecord)
+            .where(TelemetryRecord.ts >= cutoff)
+            .order_by(TelemetryRecord.ts.desc())
+            .limit(bounded_limit)
+        )
         records = result.scalars().all()
 
         grouped: dict[tuple[str, str, str, str | None], list[TelemetryRecord]] = defaultdict(list)

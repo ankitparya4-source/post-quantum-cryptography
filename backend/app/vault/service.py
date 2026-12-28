@@ -6,6 +6,7 @@ recovery codes, or unencrypted private keys.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import time
 import uuid
@@ -13,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.domain import AuthUser
@@ -25,6 +27,7 @@ from app.crypto.interfaces import EnvelopeError, UnknownSuiteError, Verification
 from app.crypto.providers import get_signature_provider
 from app.crypto.registry import SuiteRegistry
 from app.db.models import AuditLog, FileAccess, FileChunk, FileRevision, UserKey, VaultFile
+from app.db.session import schedule_post_commit
 from app.telemetry.service import TelemetryEvent, TelemetryService
 from app.vault.blob_store import LocalBlobStore
 from app.vault.domain import (
@@ -32,6 +35,7 @@ from app.vault.domain import (
     FileSummaryView,
     OwnerKeyBundleView,
     PublicUserKeyView,
+    VaultConflictError,
     VaultForbiddenError,
     VaultNotFoundError,
     VaultPreconditionError,
@@ -103,8 +107,25 @@ class VaultService:
             )
         if len(enc_private) <= 28 or len(recovery_blob) <= 28:
             raise VaultValidationError("Encrypted private key and recovery blobs are required")
+        if len(enc_private) > 16384 or len(recovery_blob) > 16384:
+            raise VaultValidationError("Encrypted key bundle blobs exceed 16 KiB limit")
         if kdf_params.get("algorithm") != "argon2id":
             raise VaultValidationError("kdf_params.algorithm must be 'argon2id'")
+        mem_kib = kdf_params.get("memory_kib")
+        iters = kdf_params.get("iterations")
+        par = kdf_params.get("parallelism")
+        if mem_kib is not None and (
+            isinstance(mem_kib, bool) or not isinstance(mem_kib, int) or not (16384 <= mem_kib <= 262144)
+        ):
+            raise VaultValidationError("kdf_params.memory_kib must be an integer between 16384 and 262144")
+        if iters is not None and (
+            isinstance(iters, bool) or not isinstance(iters, int) or not (1 <= iters <= 10)
+        ):
+            raise VaultValidationError("kdf_params.iterations must be an integer between 1 and 10")
+        if par is not None and (
+            isinstance(par, bool) or not isinstance(par, int) or not (1 <= par <= 4)
+        ):
+            raise VaultValidationError("kdf_params.parallelism must be an integer between 1 and 4")
 
         computed_fpr = compute_user_fingerprint(suite, kem_pk, sig_pk)
         if computed_fpr != fpr:
@@ -278,7 +299,9 @@ class VaultService:
         if len(payload) > MAX_CHUNK_BYTES:
             raise VaultValidationError("Chunk payload exceeds maximum allowed size")
 
-        digest, size, path = self._blobs.write_chunk(file_id, version, chunk_n, payload)
+        digest, size, path = await asyncio.to_thread(
+            self._blobs.write_chunk, file_id, version, chunk_n, payload
+        )
         existing_res = await session.execute(
             select(FileChunk).where(
                 FileChunk.file_id == file_id,
@@ -369,7 +392,10 @@ class VaultService:
                 object=f"file:{file_id}:v{version}:r{manifest.revision}:suite={manifest.suite}",
             )
         )
-        await session.flush()
+        try:
+            await session.flush()
+        except IntegrityError as exc:
+            raise VaultConflictError(f"Concurrent commit conflict for file {file_id} v{version}") from exc
 
         return FileDetailView(
             file_id=file_id,
@@ -408,9 +434,18 @@ class VaultService:
             )
         )
         await session.flush()
-        self._blobs.delete_version(file_id, old_version)
+        schedule_post_commit(session, lambda fid=file_id, v=old_version: self._blobs.delete_version(fid, v))
 
-    async def list_files(self, session: AsyncSession, *, actor: AuthUser) -> list[FileSummaryView]:
+    async def list_files(
+        self,
+        session: AsyncSession,
+        *,
+        actor: AuthUser,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[FileSummaryView]:
+        bounded_limit = max(1, min(200, limit))
+        bounded_offset = max(0, offset)
         access_res = await session.execute(
             select(FileAccess.file_id).where(
                 FileAccess.user_id == actor.id,
@@ -422,18 +457,32 @@ class VaultService:
             return []
 
         files_res = await session.execute(
-            select(VaultFile).where(VaultFile.id.in_(allowed_ids), VaultFile.state == "active")
+            select(VaultFile)
+            .where(VaultFile.id.in_(allowed_ids), VaultFile.state == "active")
+            .order_by(VaultFile.created_at.desc())
+            .offset(bounded_offset)
+            .limit(bounded_limit)
         )
         files = files_res.scalars().all()
+        if not files:
+            return []
+
+        # Single batched query eliminates N+1 revision lookups.
+        file_ids = [vf.id for vf in files]
+        rev_res = await session.execute(
+            select(FileRevision)
+            .where(FileRevision.file_id.in_(file_ids))
+            .order_by(FileRevision.file_id.asc(), FileRevision.version.desc(), FileRevision.revision.desc())
+        )
+        latest_by_file_ver: dict[tuple[str, int], FileRevision] = {}
+        for rev in rev_res.scalars().all():
+            key = (rev.file_id, rev.version)
+            if key not in latest_by_file_ver:
+                latest_by_file_ver[key] = rev
+
         summaries: list[FileSummaryView] = []
         for vf in files:
-            rev_res = await session.execute(
-                select(FileRevision)
-                .where(FileRevision.file_id == vf.id, FileRevision.version == vf.current_version)
-                .order_by(FileRevision.revision.desc())
-                .limit(1)
-            )
-            rev = rev_res.scalar_one_or_none()
+            rev = latest_by_file_ver.get((vf.id, vf.current_version))
             if rev is None:
                 continue
             summaries.append(
@@ -482,7 +531,9 @@ class VaultService:
         chunk_row = chunk_res.scalar_one_or_none()
         if chunk_row is None:
             raise VaultNotFoundError("Chunk not found")
-        return self._blobs.read_chunk(vf.id, vf.current_version, chunk_n, chunk_row.sha256)
+        return await asyncio.to_thread(
+            self._blobs.read_chunk, vf.id, vf.current_version, chunk_n, chunk_row.sha256
+        )
 
     async def create_revision(
         self,
@@ -533,7 +584,10 @@ class VaultService:
                 object=f"file:{file_id}:v{vf.current_version}:r{manifest.revision}",
             )
         )
-        await session.flush()
+        try:
+            await session.flush()
+        except IntegrityError as exc:
+            raise VaultConflictError(f"Concurrent revision conflict for file {file_id}") from exc
 
         return FileDetailView(
             file_id=file_id,
@@ -554,7 +608,7 @@ class VaultService:
         await session.delete(vf)
         session.add(AuditLog(actor=actor.id, action="vault.file_delete", object=f"file:{file_id}"))
         await session.flush()
-        self._blobs.delete_file(file_id)
+        schedule_post_commit(session, lambda fid=file_id: self._blobs.delete_file(fid))
 
     async def _require_owner(self, session: AsyncSession, *, actor: AuthUser, file_id: str) -> VaultFile:
         res = await session.execute(select(VaultFile).where(VaultFile.id == file_id))

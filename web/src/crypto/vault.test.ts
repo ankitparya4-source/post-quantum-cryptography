@@ -199,6 +199,19 @@ describe("E2EE chunked encrypt/sign/verify/decrypt (F8) & pinning (F9)", () => {
         selfIdentity: bob,
       })
     ).rejects.toThrow(KeyChangeBlockedError);
+
+    // SEC-06: mismatched KEM/sig pair vs expectedOwnerFpr must be rejected even before pinning
+    await expect(
+      verifySignerKeyBinding({
+        trustStore: new RecipientTrustStore(),
+        ownerId: "alice",
+        suite: "V1",
+        expectedOwnerFpr: alice.fpr,
+        ownerSigPublicKey: alice.sigPublicKey,
+        ownerKemPublicKey: eve.kemPublicKey,
+        selfIdentity: bob,
+      })
+    ).rejects.toThrow(IntegrityCheckError);
   });
 
   it("10 MB V1 encrypt + sign stays under PRD §5 2s target", async () => {

@@ -1,5 +1,5 @@
-# Hybrid TLS Edge (A2 / F12, TRD §2)
-# :8443 -> x25519mlkem768 hybrid with x25519 fallback (serves platform API)
+# Hybrid TLS Edge (A2 / F12, TRD §2, INFRA-05)
+# :8443 -> x25519mlkem768 hybrid with x25519 fallback (serves built SPA + API + WS)
 # :8444 -> x25519 classical-only comparison listener (NO user data)
 
 {
@@ -24,10 +24,19 @@ https://localhost:8443 {
 		-Server
 	}
 
-	reverse_proxy backend:8000 {
-		transport http {
-			read_buffer 65536
+	@backend path /api/* /.well-known/* /ws/*
+	handle @backend {
+		reverse_proxy backend:8000 {
+			transport http {
+				read_buffer 65536
+			}
 		}
+	}
+
+	handle {
+		root * /srv/web
+		try_files {path} /index.html
+		file_server
 	}
 }
 

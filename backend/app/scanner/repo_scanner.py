@@ -279,9 +279,31 @@ def scan_python_zip_archive(
             if not posix.suffix == ".py":
                 continue
 
-            raw = zf.read(info)
+            entry_bytes = bytearray()
+            with zf.open(info, "r") as stream:
+                while True:
+                    piece = stream.read(65536)
+                    if not piece:
+                        break
+                    entry_bytes.extend(piece)
+                    actual_total = total_uncompressed - info.file_size + len(entry_bytes)
+                    if actual_total > MAX_UNCOMPRESSED_BYTES:
+                        raise UnsafeArchiveError(
+                            "Archive exceeds maximum uncompressed size limit (zip bomb guard)"
+                        )
+                    if info.compress_size > 0 and (len(entry_bytes) / info.compress_size) > MAX_COMPRESSION_RATIO:
+                        raise UnsafeArchiveError(
+                            "Archive entry exceeds safe compression ratio (zip bomb guard)"
+                        )
+            # Reconcile actual expanded bytes when ZIP header under-reports file_size
+            if len(entry_bytes) > info.file_size:
+                total_uncompressed += len(entry_bytes) - info.file_size
+                if total_uncompressed > MAX_UNCOMPRESSED_BYTES:
+                    raise UnsafeArchiveError(
+                        "Archive exceeds maximum uncompressed size limit (zip bomb guard)"
+                    )
             try:
-                text = raw.decode("utf-8")
+                text = bytes(entry_bytes).decode("utf-8")
             except UnicodeDecodeError:
                 continue
             findings.extend(scan_python_source(text, str(posix), assumptions=assumptions))

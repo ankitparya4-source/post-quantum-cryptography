@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -30,6 +31,13 @@ ALLOWED_JWT_ALGS: tuple[TokenAlg, ...] = ("RS256", "Ed25519", "ML-DSA-65")
 PQC_JWT_ALGS: frozenset[str] = frozenset({"ML-DSA-65"})
 
 
+_B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _is_strict_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def b64url_encode(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
@@ -37,6 +45,10 @@ def b64url_encode(data: bytes) -> str:
 def b64url_decode(segment: str) -> bytes:
     if not isinstance(segment, str) or not segment:
         raise VerificationError("Empty base64url segment")
+    if not _B64URL_RE.fullmatch(segment):
+        raise VerificationError("Invalid base64url characters")
+    if len(segment) % 4 == 1:
+        raise VerificationError("Invalid base64url segment length")
     padding_len = (-len(segment)) % 4
     try:
         return base64.urlsafe_b64decode(segment + ("=" * padding_len))
@@ -185,10 +197,13 @@ def verify_jwt(
     if claims.get("aud") != expected_audience:
         raise VerificationError("JWT audience mismatch")
     exp = claims.get("exp")
-    if not isinstance(exp, int) or now >= exp:
+    if not _is_strict_int(exp) or now >= exp:
         raise VerificationError("JWT has expired")
     nbf = claims.get("nbf")
-    if isinstance(nbf, int) and now < nbf:
-        raise VerificationError("JWT is not yet valid")
+    if nbf is not None:
+        if not _is_strict_int(nbf):
+            raise VerificationError("JWT nbf claim must be an integer")
+        if now < nbf:
+            raise VerificationError("JWT is not yet valid")
 
     return claims, key_rec

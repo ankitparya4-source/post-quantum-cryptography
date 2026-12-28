@@ -49,6 +49,9 @@ def _default_resolve(host: str, port: int) -> list[str]:
 
 def _is_forbidden_ip(ip_str: str) -> bool:
     ip = ipaddress.ip_address(ip_str)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+        ip_str = str(ip)
     if ip.is_loopback:
         return True
     if ip.is_private:

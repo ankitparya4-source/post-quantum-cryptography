@@ -1,4 +1,4 @@
-"""FastAPI router for Server Benchmarks & Client Telemetry (F3, F18, TRD §3)."""
+"""FastAPI router for Server Benchmarks & Client Telemetry (F3, F18, TRD §3, INFRA-01/02)."""
 
 from __future__ import annotations
 
@@ -6,13 +6,18 @@ import asyncio
 import uuid
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.domain import AuthUser, AuthorizationError
-from app.auth.router import get_current_user
+from app.auth.router import get_auth_service, get_current_user, get_db
+from app.auth.service import AuthService
 from app.benchmark.runner import run_benchmarks
+from app.db.models import BenchmarkReport
 from app.errors import problem_response
+from app.redis_client import enqueue_rq_job
 from app.telemetry.service import TelemetryEvent
 
 router = APIRouter(prefix="/api/v1", tags=["lab"])
@@ -46,11 +51,45 @@ class ClientTelemetryBatch(BaseModel):
 async def trigger_benchmark(
     body: RunBenchmarkRequest,
     request: Request,
+    x_totp_code: str | None = Header(default=None, alias="X-TOTP-Code"),
     actor: AuthUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+    auth_service: AuthService = Depends(get_auth_service),
 ) -> dict[str, Any]:
     if actor.role != "admin":
         raise AuthorizationError("Admin role required to trigger server benchmarks")
+    await auth_service.require_mfa_step_up(session, actor=actor, totp_code=x_totp_code)
 
+    bench_id = str(uuid.uuid4())
+    row = BenchmarkReport(
+        id=bench_id,
+        user_id=actor.id,
+        status="queued",
+        payload=None,
+        error=None,
+    )
+    session.add(row)
+    await session.flush()
+
+    redis_client = getattr(request.app.state, "redis_client", None)
+    enqueued_id = enqueue_rq_job(
+        redis_client,
+        "worker.tasks.run_benchmark_job",
+        kwargs={
+            "job_id": bench_id,
+            "user_id": actor.id,
+            "algorithms": body.algorithms,
+            "operations": body.operations,
+            "iterations": body.iterations,
+            "warmup": body.warmup,
+            "seed": body.seed,
+        },
+        job_id=bench_id,
+    )
+    if enqueued_id is not None:
+        return {"id": bench_id, "job_id": enqueued_id, "status": "queued", "source": "server"}
+
+    # Dual-mode inline fallback when REDIS_URL is unset or unreachable.
     report = await asyncio.to_thread(
         run_benchmarks,
         algorithms=body.algorithms,
@@ -62,11 +101,12 @@ async def trigger_benchmark(
     if body.operations:
         allowed_ops = set(body.operations)
         payload["results"] = [r for r in payload["results"] if r["operation"] in allowed_ops]
-
-    bench_id = str(uuid.uuid4())
     payload["id"] = bench_id
+    payload["status"] = "completed"
     payload["source"] = "server"
-    request.app.state.benchmark_results[bench_id] = payload
+    row.status = "completed"
+    row.payload = payload
+    await session.flush()
 
     telemetry = request.app.state.telemetry
     for r in payload["results"]:
@@ -89,16 +129,25 @@ async def get_benchmark(
     bench_id: str,
     request: Request,
     _actor: AuthUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
 ) -> Response | dict[str, Any]:
-    data = request.app.state.benchmark_results.get(bench_id)
-    if data is None:
+    res = await session.execute(select(BenchmarkReport).where(BenchmarkReport.id == bench_id))
+    row = res.scalar_one_or_none()
+    if row is None:
         return problem_response(
             status=404,
             title="Benchmark not found",
             detail=f"Benchmark {bench_id} not found",
             instance=str(request.url.path),
         )
-    return data
+    if row.status == "completed" and row.payload is not None:
+        return row.payload
+    return {
+        "id": row.id,
+        "status": row.status,
+        "error": row.error,
+        "source": "server",
+    }
 
 
 @router.post("/telemetry/client", status_code=202)

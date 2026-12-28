@@ -516,14 +516,89 @@ export async function decryptAndVerifyFile(params: {
   return { plaintext: concatBytes(...decryptedChunks), metadata };
 }
 
-/** First-use pinning + manual fingerprint confirmation store (F9). */
+const TRUST_DB_NAME = "lattice-trust-store";
+const TRUST_STORE_NAME = "pins";
+
+function openTrustDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === "undefined") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(TRUST_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(TRUST_STORE_NAME)) {
+          db.createObjectStore(TRUST_STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/** First-use pinning + manual fingerprint confirmation store backed by IndexedDB (public pins only, F9). */
 export class RecipientTrustStore {
   private readonly pins = new Map<string, string>();
+  private hydratePromise: Promise<void> | null = null;
+
+  hydrate(): Promise<void> {
+    if (this.hydratePromise) return this.hydratePromise;
+    this.hydratePromise = (async () => {
+      const db = await openTrustDb();
+      if (!db) return;
+      await new Promise<void>((resolve) => {
+        try {
+          const tx = db.transaction(TRUST_STORE_NAME, "readonly");
+          const store = tx.objectStore(TRUST_STORE_NAME);
+          const keysReq = store.getAllKeys();
+          const valsReq = store.getAll();
+          tx.oncomplete = () => {
+            const keys = keysReq.result ?? [];
+            const vals = valsReq.result ?? [];
+            for (let i = 0; i < keys.length; i++) {
+              const k = keys[i];
+              const v = vals[i];
+              if (typeof k === "string" && typeof v === "string" && !this.pins.has(k)) {
+                this.pins.set(k, v);
+              }
+            }
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => {
+            db.close();
+            resolve();
+          };
+        } catch {
+          db.close();
+          resolve();
+        }
+      });
+    })();
+    return this.hydratePromise;
+  }
+
+  private persistPin(key: string, fpr: string): void {
+    void openTrustDb().then((db) => {
+      if (!db) return;
+      try {
+        const tx = db.transaction(TRUST_STORE_NAME, "readwrite");
+        tx.objectStore(TRUST_STORE_NAME).put(fpr, key);
+        tx.oncomplete = () => db.close();
+        tx.onerror = () => db.close();
+      } catch {
+        db.close();
+      }
+    });
+  }
 
   pinOrVerify(userId: string, currentFpr: string): "pinned" | "trusted" {
     const existing = this.pins.get(userId);
     if (!existing) {
       this.pins.set(userId, currentFpr);
+      this.persistPin(userId, currentFpr);
       return "pinned";
     }
     if (existing !== currentFpr) {
@@ -534,17 +609,21 @@ export class RecipientTrustStore {
 
   confirmKeyChange(userId: string, newFpr: string): void {
     this.pins.set(userId, newFpr);
+    this.persistPin(userId, newFpr);
   }
 }
 
-/** Verify signer public key matches local identity (self-owned) or pinned remote owner key. */
+/** Verify signer public key matches local identity (self-owned) or pinned remote owner key bound to expectedOwnerFpr. */
 export async function verifySignerKeyBinding(params: {
   trustStore: RecipientTrustStore;
   ownerId: string;
+  suite?: SuiteId;
   expectedOwnerFpr: string;
   ownerSigPublicKey: Uint8Array;
+  ownerKemPublicKey?: Uint8Array;
   selfIdentity: VaultIdentity;
 }): Promise<"self" | "pinned" | "trusted"> {
+  await params.trustStore.hydrate();
   if (params.expectedOwnerFpr === params.selfIdentity.fpr) {
     const expected = bytesToHex(params.selfIdentity.sigPublicKey);
     const actual = bytesToHex(params.ownerSigPublicKey);
@@ -554,6 +633,18 @@ export async function verifySignerKeyBinding(params: {
       );
     }
     return "self";
+  }
+  if (params.suite && params.ownerKemPublicKey) {
+    const derivedFpr = await computeUserFingerprint(
+      params.suite,
+      params.ownerKemPublicKey,
+      params.ownerSigPublicKey
+    );
+    if (derivedFpr !== params.expectedOwnerFpr) {
+      throw new IntegrityCheckError(
+        "Server returned a signer key pair whose fingerprint does not match the manifest owner_fpr."
+      );
+    }
   }
   const sigFpr = await sha256Hex(params.ownerSigPublicKey);
   return params.trustStore.pinOrVerify(`signer:${params.ownerId}`, sigFpr);

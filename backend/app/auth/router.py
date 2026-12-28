@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +40,11 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+class VerifyMfaRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
+
+
 class CryptoModeUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: TokenAlg
@@ -57,7 +62,7 @@ def get_auth_service(request: Request) -> AuthService:
 
 
 def _enforce_csrf_origin(request: Request) -> None:
-    """Verify Origin/Referer on cookie-authenticated state-changing endpoints."""
+    """Verify Origin/Referer on cookie-authenticated state-changing endpoints (fail closed)."""
     allowed: set[str] = request.app.state.allowed_origins
     origin = request.headers.get("origin")
     referer = request.headers.get("referer")
@@ -65,7 +70,7 @@ def _enforce_csrf_origin(request: Request) -> None:
     if not candidate and referer:
         parsed = urlparse(referer)
         candidate = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else None
-    if candidate and candidate not in allowed:
+    if not candidate or candidate not in allowed:
         raise AuthorizationError("CSRF origin check failed")
 
 
@@ -131,8 +136,27 @@ async def login(
     response: Response,
     session: AsyncSession = Depends(get_db),
     auth_service: AuthService = Depends(get_auth_service),
-) -> dict[str, Any]:
-    pair = await auth_service.login(session, email=body.email, password=body.password)
+) -> Any:
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    if limiter is not None:
+        allowed, retry_after = limiter.check_login_account(body.email)
+        if not allowed:
+            resp = problem_response(
+                status=429,
+                title="Too many login attempts",
+                detail=f"Account temporarily throttled. Retry after {retry_after}s.",
+                instance=str(request.url.path),
+            )
+            resp.headers["Retry-After"] = str(retry_after)
+            return resp
+    try:
+        pair = await auth_service.login(session, email=body.email, password=body.password)
+    except AuthenticationError:
+        if limiter is not None:
+            limiter.record_login_failure(body.email)
+        raise
+    if limiter is not None:
+        limiter.clear_login_failures(body.email)
     _set_refresh_cookie(response, pair.refresh_token, secure=request.app.state.cookie_secure)
     return {
         "access_token": pair.access_token,
@@ -179,6 +203,25 @@ async def logout(
     return Response(status_code=204)
 
 
+@router.post("/api/v1/auth/mfa/enroll", tags=["auth"])
+async def enroll_mfa(
+    actor: AuthUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+    auth_service: AuthService = Depends(get_auth_service),
+) -> dict[str, str]:
+    return await auth_service.enroll_mfa(session, actor=actor)
+
+
+@router.post("/api/v1/auth/mfa/verify", tags=["auth"])
+async def verify_mfa(
+    body: VerifyMfaRequest,
+    actor: AuthUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+    auth_service: AuthService = Depends(get_auth_service),
+) -> dict[str, bool]:
+    return await auth_service.verify_and_enable_mfa(session, actor=actor, totp_code=body.code)
+
+
 @router.get("/api/v1/admin/crypto-mode", tags=["admin"])
 async def get_crypto_mode(
     actor: AuthUser = Depends(get_current_user),
@@ -198,10 +241,12 @@ async def get_crypto_mode(
 @router.put("/api/v1/admin/crypto-mode", tags=["admin"])
 async def update_crypto_mode(
     body: CryptoModeUpdateRequest,
+    x_totp_code: str | None = Header(default=None, alias="X-TOTP-Code"),
     actor: AuthUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
     auth_service: AuthService = Depends(get_auth_service),
 ) -> dict[str, Any]:
+    await auth_service.require_mfa_step_up(session, actor=actor, totp_code=x_totp_code)
     cfg = await auth_service.switch_crypto_mode(
         session,
         actor=actor,
@@ -221,10 +266,11 @@ async def update_crypto_mode(
 @router.get("/api/v1/telemetry", tags=["telemetry"])
 async def get_telemetry(
     request: Request,
+    since_hours: int = Query(default=24, ge=1, le=720),
     _actor: AuthUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    aggs = await request.app.state.telemetry.aggregates(session)
+    aggs = await request.app.state.telemetry.aggregates(session, since_hours=since_hours)
     return {"aggregates": aggs}
 
 

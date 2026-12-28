@@ -15,6 +15,9 @@ _HASHER = PasswordHasher(
 )
 
 
+_DUMMY_HASH = _HASHER.hash("lattice-dummy-timing-equalizer")
+
+
 def hash_password(password: str) -> str:
     return _HASHER.hash(password)
 
@@ -24,3 +27,8 @@ def verify_password(password_hash: str, password: str) -> bool:
         return _HASHER.verify(password_hash, password)
     except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
+
+
+def dummy_verify_password(password: str) -> None:
+    """Run constant-cost Argon2id verify when user email does not exist."""
+    verify_password(_DUMMY_HASH, password)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, X } from "lucide-react";
 import { AppShell, type NavId } from "./components/AppShell";
 import { LandingHero } from "./features/LandingHero";
@@ -19,6 +19,7 @@ import {
   type VaultIdentity,
 } from "./crypto";
 import type { WorkerRequest, WorkerResponse } from "./workers/cryptoWorker";
+import { runCryptoWorker } from "./workers/cryptoPool";
 
 type TokenMode = "RS256" | "Ed25519" | "ML-DSA-65";
 
@@ -28,21 +29,11 @@ interface ProblemError {
   error_id?: string;
 }
 
+const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+const UPLOAD_CHUNK_BYTES = 1024 * 1024;
+
 function runWorker(req: WorkerRequest): Promise<WorkerResponse> {
-  return new Promise((resolve) => {
-    const worker = new Worker(new URL("./workers/cryptoWorker.ts", import.meta.url), {
-      type: "module",
-    });
-    worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
-      worker.terminate();
-      resolve(ev.data);
-    };
-    worker.onerror = (err) => {
-      worker.terminate();
-      resolve({ id: req.id, ok: false, error: err.message });
-    };
-    worker.postMessage(req);
-  });
+  return runCryptoWorker(req);
 }
 
 export default function App() {
@@ -110,23 +101,105 @@ export default function App() {
   const [telemetryState, setTelemetryState] = useState<"connecting" | "live" | "stale">("connecting");
   const [telemetryTime, setTelemetryTime] = useState("");
 
+  const accessTokenRef = useRef<string | null>(accessToken);
+  const refreshInFlightRef = useRef<Promise<string | null> | null>(null);
+  useEffect(() => {
+    accessTokenRef.current = accessToken;
+  }, [accessToken]);
+
+  useEffect(() => {
+    void trustStore.hydrate();
+  }, [trustStore]);
+
+  const trySilentRefresh = useCallback(async (): Promise<string | null> => {
+    if (refreshInFlightRef.current) return refreshInFlightRef.current;
+    const p = (async () => {
+      try {
+        const res = await fetch("/api/v1/auth/refresh", { method: "POST", credentials: "include" });
+        if (!res.ok) return null;
+        const data = await res.json();
+        accessTokenRef.current = data.access_token;
+        setAccessToken(data.access_token);
+        setTokenMode(data.alg);
+        setUserEmail(data.user.email);
+        setUserRole(data.user.role);
+        return data.access_token as string;
+      } catch {
+        return null;
+      } finally {
+        refreshInFlightRef.current = null;
+      }
+    })();
+    refreshInFlightRef.current = p;
+    return p;
+  }, []);
+
   const authHeaders = useCallback(
-    (extra?: Record<string, string>): Record<string, string> => ({
-      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-      ...extra,
-    }),
-    [accessToken]
+    (extra?: Record<string, string>, tokenOverride?: string | null): Record<string, string> => {
+      const tok = tokenOverride !== undefined ? tokenOverride : accessTokenRef.current;
+      return {
+        ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        ...extra,
+      };
+    },
+    []
+  );
+
+  /** Fetch wrapper that transparently refreshes an expired access token once on HTTP 401. */
+  const apiFetch = useCallback(
+    async (input: string, init?: RequestInit): Promise<Response> => {
+      const mergedHeaders = new Headers(init?.headers);
+      if (accessTokenRef.current && !mergedHeaders.has("Authorization")) {
+        mergedHeaders.set("Authorization", `Bearer ${accessTokenRef.current}`);
+      }
+      const first = await fetch(input, { ...init, headers: mergedHeaders });
+      if (first.status !== 401) return first;
+      const renewed = await trySilentRefresh();
+      if (!renewed) return first;
+      const retryHeaders = new Headers(init?.headers);
+      retryHeaders.set("Authorization", `Bearer ${renewed}`);
+      return fetch(input, { ...init, headers: retryHeaders });
+    },
+    [trySilentRefresh]
+  );
+
+  /** Resolve every recipient's public KEM key; abort on any transient/HTTP error so recipients are never dropped. */
+  const resolveExistingRecipients = useCallback(
+    async (
+      recipients: Array<{ fpr: string }>,
+      excludeFprs: Set<string>
+    ): Promise<Array<{ fpr: string; kemPublicKey: Uint8Array }>> => {
+      const out: Array<{ fpr: string; kemPublicKey: Uint8Array }> = [];
+      for (const r of recipients) {
+        if (excludeFprs.has(r.fpr)) continue;
+        const rkRes = await apiFetch(`/api/v1/keys/fpr/${encodeURIComponent(r.fpr)}`);
+        if (!rkRes.ok) {
+          let detail = `HTTP ${rkRes.status}`;
+          try {
+            const err = await rkRes.json();
+            detail = err.detail ?? err.title ?? detail;
+          } catch {
+            // keep HTTP status text
+          }
+          throw new Error(`Failed to resolve existing recipient ${r.fpr.slice(0, 12)}… (${detail}). Operation aborted to avoid dropping access.`);
+        }
+        const rk = await rkRes.json();
+        out.push({ fpr: rk.fpr, kemPublicKey: base64ToBytes(rk.kem_pk_b64) });
+      }
+      return out;
+    },
+    [apiFetch]
   );
 
   const loadFiles = useCallback(async () => {
     if (!accessToken) return;
-    const res = await fetch("/api/v1/files", { headers: authHeaders() });
+    const res = await apiFetch("/api/v1/files");
     if (res.ok) setFiles((await res.json()).files ?? []);
-  }, [accessToken, authHeaders]);
+  }, [accessToken, apiFetch]);
 
   const loadAdminMode = useCallback(async () => {
     if (!accessToken || userRole !== "admin") return;
-    const res = await fetch("/api/v1/admin/crypto-mode", { headers: authHeaders() });
+    const res = await apiFetch("/api/v1/admin/crypto-mode");
     if (res.ok) {
       const cfg = await res.json();
       setTokenMode(cfg.mode);
@@ -134,12 +207,12 @@ export default function App() {
       setMinMode(cfg.min_mode);
       setModeRevision(cfg.revision);
     }
-  }, [accessToken, userRole, authHeaders]);
+  }, [accessToken, userRole, apiFetch]);
 
   const refreshTelemetry = useCallback(async () => {
     if (!accessToken) return;
     try {
-      const res = await fetch("/api/v1/telemetry", { headers: authHeaders() });
+      const res = await apiFetch("/api/v1/telemetry");
       if (!res.ok) {
         setTelemetryState("stale");
         return;
@@ -150,7 +223,7 @@ export default function App() {
     } catch {
       setTelemetryState("stale");
     }
-  }, [accessToken, authHeaders]);
+  }, [accessToken, apiFetch]);
 
   const sendClientTelemetry = useCallback(
     async (samples: Array<{ op: string; alg: string; suite: SuiteId | null; duration_ns: number; bytes_in: number; bytes_out: number }>) => {
@@ -415,46 +488,83 @@ export default function App() {
     setInfoNotice(null);
     setBusy(true);
     try {
-      const bytes = new Uint8Array(await selectedFile.arrayBuffer());
-      const chunkCount = Math.max(1, Math.ceil(bytes.length / 1048576));
+      const totalSize = selectedFile.size;
+      if (totalSize > MAX_UPLOAD_BYTES) {
+        setErrorBox({ title: "File too large", detail: "Maximum supported file size is 100 MiB." });
+        return;
+      }
+      const chunkCount = Math.max(1, Math.ceil(totalSize / UPLOAD_CHUNK_BYTES));
       const initRes = await fetch("/api/v1/files", {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ suite: vaultIdentity.suite, size: bytes.length, chunk_count: chunkCount }),
+        body: JSON.stringify({ suite: vaultIdentity.suite, size: totalSize, chunk_count: chunkCount }),
       });
       const init = await initRes.json();
       if (!initRes.ok) {
         setErrorBox({ title: init.title ?? "Upload init failed", detail: init.detail, error_id: init.error_id });
         return;
       }
-      const encRes = await runWorker({
+
+      const streamId = `${init.file_id}-v${init.version}-${Date.now()}`;
+      const initStream = await runWorker({
         id: Date.now(),
-        type: "encrypt",
+        type: "encrypt_init",
+        streamId,
         identity: vaultIdentity,
         fileId: init.file_id,
-        plaintext: bytes,
         metadata: { filename: selectedFile.name, mimeType: selectedFile.type || "application/octet-stream" },
         recipients: [],
+        totalChunks: chunkCount,
+        chunkSize: UPLOAD_CHUNK_BYTES,
       });
-      if (!encRes.ok || encRes.type !== "encrypt") {
-        setErrorBox({ title: "Encryption failed", detail: !encRes.ok ? encRes.error : "Worker error" });
+      if (!initStream.ok || initStream.type !== "encrypt_init") {
+        setErrorBox({ title: "Encryption failed", detail: !initStream.ok ? initStream.error : "Worker stream init error" });
         return;
       }
-      for (let i = 0; i < encRes.chunks.length; i++) {
+
+      let bytesOut = 0;
+      for (let i = 0; i < chunkCount; i++) {
+        const start = i * UPLOAD_CHUNK_BYTES;
+        const end = Math.min(start + UPLOAD_CHUNK_BYTES, totalSize);
+        const sliceBuf = await selectedFile.slice(start, end).arrayBuffer();
+        const chunkPlain = new Uint8Array(sliceBuf);
+        const chunkRes = await runWorker({
+          id: Date.now() + i + 1,
+          type: "encrypt_chunk",
+          streamId,
+          chunkIndex: i,
+          chunk: chunkPlain,
+        });
+        if (!chunkRes.ok || chunkRes.type !== "encrypt_chunk") {
+          setErrorBox({ title: "Encryption failed", detail: !chunkRes.ok ? chunkRes.error : `Chunk ${i} encrypt error` });
+          return;
+        }
+        bytesOut += chunkRes.ciphertext.length;
         const up = await fetch(`/api/v1/files/${init.file_id}/v/${init.version}/chunks/${i}`, {
           method: "PUT",
           headers: authHeaders({ "Content-Type": "application/octet-stream" }),
-          body: encRes.chunks[i] as unknown as BodyInit,
+          body: chunkRes.ciphertext as unknown as BodyInit,
         });
         if (!up.ok) {
           setErrorBox({ title: "Chunk upload failed", detail: `Chunk ${i} failed. Retry safely.` });
           return;
         }
       }
+
+      const finRes = await runWorker({
+        id: Date.now() + chunkCount + 10,
+        type: "encrypt_finalize",
+        streamId,
+      });
+      if (!finRes.ok || finRes.type !== "encrypt_finalize") {
+        setErrorBox({ title: "Encryption failed", detail: !finRes.ok ? finRes.error : "Worker finalize error" });
+        return;
+      }
+
       const commit = await fetch(`/api/v1/files/${init.file_id}/v/${init.version}/commit`, {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ manifest: encRes.manifest, signature: encRes.signatureB64 }),
+        body: JSON.stringify({ manifest: finRes.manifest, signature: finRes.signatureB64 }),
       });
       if (!commit.ok) {
         const err = await commit.json();
@@ -462,15 +572,15 @@ export default function App() {
         return;
       }
       setSelectedFile(null);
-      setInfoNotice(`Encrypted & signed (${vaultIdentity.suite}) in ${encRes.elapsedMs} ms (${encRes.chunks.length} chunk(s)).`);
+      setInfoNotice(`Encrypted & signed (${vaultIdentity.suite}) in ${finRes.elapsedMs} ms (${chunkCount} streamed chunk(s)).`);
       void sendClientTelemetry([
         {
           op: "file_encrypt",
           alg: vaultIdentity.suite === "V1" ? "X-Wing+AES-256-GCM" : "X25519+AES-256-GCM",
           suite: vaultIdentity.suite,
-          duration_ns: Math.round(encRes.elapsedMs * 1_000_000),
-          bytes_in: bytes.length,
-          bytes_out: encRes.chunks.reduce((sum, c) => sum + c.length, 0),
+          duration_ns: Math.round(finRes.elapsedMs * 1_000_000),
+          bytes_in: totalSize,
+          bytes_out: bytesOut,
         },
       ]);
       await loadFiles();
@@ -484,19 +594,34 @@ export default function App() {
     setErrorBox(null);
     setBusy(true);
     try {
-      const detailRes = await fetch(`/api/v1/files/${fileId}`, { headers: authHeaders() });
+      const detailRes = await apiFetch(`/api/v1/files/${fileId}`);
       const detail = await detailRes.json();
       if (!detailRes.ok) {
         setErrorBox({ title: detail.title ?? "Fetch failed", detail: detail.detail, error_id: detail.error_id });
         return;
       }
       const ownerSigPk = base64ToBytes(detail.owner_sig_pk_b64);
+      let ownerKemPk: Uint8Array | undefined;
+      if (String(detail.manifest.owner_fpr) !== vaultIdentity.fpr) {
+        const ownerKeyRes = await apiFetch(`/api/v1/keys/fpr/${encodeURIComponent(String(detail.manifest.owner_fpr))}`);
+        if (!ownerKeyRes.ok) {
+          setErrorBox({
+            title: "Signer key lookup failed",
+            detail: "Could not fetch owner key bundle to verify manifest fingerprint binding. Nothing was saved.",
+          });
+          return;
+        }
+        const ownerKeyJson = await ownerKeyRes.json();
+        ownerKemPk = base64ToBytes(ownerKeyJson.kem_pk_b64);
+      }
       try {
         await verifySignerKeyBinding({
           trustStore,
           ownerId: String(detail.owner_id),
+          suite: detail.manifest.suite as SuiteId,
           expectedOwnerFpr: String(detail.manifest.owner_fpr),
           ownerSigPublicKey: ownerSigPk,
+          ownerKemPublicKey: ownerKemPk,
           selfIdentity: vaultIdentity,
         });
       } catch (err) {
@@ -553,10 +678,26 @@ export default function App() {
 
   async function handleDelete(fileId: string) {
     if (!accessToken) return;
-    const res = await fetch(`/api/v1/files/${fileId}`, { method: "DELETE", headers: authHeaders() });
-    if (res.ok) {
+    setErrorBox(null);
+    try {
+      const res = await apiFetch(`/api/v1/files/${fileId}`, { method: "DELETE" });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        let errorId: string | undefined;
+        try {
+          const err = await res.json();
+          detail = err.detail ?? err.title ?? detail;
+          errorId = err.error_id;
+        } catch {
+          // keep HTTP status text
+        }
+        setErrorBox({ title: "Delete failed", detail, error_id: errorId });
+        return;
+      }
       setInfoNotice("Deleted file and ciphertext blobs.");
       await loadFiles();
+    } catch (err) {
+      setErrorBox({ title: "Delete failed", detail: err instanceof Error ? err.message : String(err) });
     }
   }
 
@@ -595,15 +736,16 @@ export default function App() {
         return;
       }
       const etag = detailRes.headers.get("ETag") ?? detail.etag;
-      // Preserve ALL existing recipients so sharing with a new user never drops earlier ones
-      const existingRecipients: Array<{ fpr: string; kemPublicKey: Uint8Array }> = [];
-      for (const r of detail.manifest.recipients as Array<{ fpr: string }>) {
-        if (r.fpr === vaultIdentity.fpr || r.fpr === recKey.fpr) continue;
-        const rkRes = await fetch(`/api/v1/keys/fpr/${r.fpr}`, { headers: authHeaders() });
-        if (rkRes.ok) {
-          const rk = await rkRes.json();
-          existingRecipients.push({ fpr: rk.fpr, kemPublicKey: base64ToBytes(rk.kem_pk_b64) });
-        }
+      // Preserve ALL existing recipients; abort if any key lookup fails
+      let existingRecipients: Array<{ fpr: string; kemPublicKey: Uint8Array }>;
+      try {
+        existingRecipients = await resolveExistingRecipients(
+          detail.manifest.recipients as Array<{ fpr: string }>,
+          new Set([vaultIdentity.fpr, recKey.fpr])
+        );
+      } catch (err) {
+        setErrorBox({ title: "Share aborted", detail: err instanceof Error ? err.message : String(err) });
+        return;
       }
       const rw = await runWorker({
         id: Date.now(),
@@ -650,14 +792,15 @@ export default function App() {
         setErrorBox({ title: detail.title ?? "File fetch failed", detail: detail.detail, error_id: detail.error_id });
         return;
       }
-      const remaining: Array<{ fpr: string; kemPublicKey: Uint8Array }> = [];
-      for (const r of detail.manifest.recipients as Array<{ fpr: string }>) {
-        if (r.fpr === revokeFpr || r.fpr === vaultIdentity.fpr) continue;
-        const rkRes = await fetch(`/api/v1/keys/fpr/${r.fpr}`, { headers: authHeaders() });
-        if (rkRes.ok) {
-          const rk = await rkRes.json();
-          remaining.push({ fpr: rk.fpr, kemPublicKey: base64ToBytes(rk.kem_pk_b64) });
-        }
+      let remaining: Array<{ fpr: string; kemPublicKey: Uint8Array }>;
+      try {
+        remaining = await resolveExistingRecipients(
+          detail.manifest.recipients as Array<{ fpr: string }>,
+          new Set([revokeFpr, vaultIdentity.fpr])
+        );
+      } catch (err) {
+        setErrorBox({ title: "Revoke aborted", detail: err instanceof Error ? err.message : String(err) });
+        return;
       }
       const chunks: Uint8Array[] = [];
       for (let i = 0; i < detail.manifest.chunks.length; i++) {
@@ -704,8 +847,15 @@ export default function App() {
         setErrorBox({ title: err.title ?? "Revoke commit failed", detail: err.detail, error_id: err.error_id });
         return;
       }
-      await fetch(`/api/v1/files/${fileId}/v/${detail.version}`, { method: "DELETE", headers: authHeaders() });
-      setInfoNotice(`Revoked ${revokeFpr.slice(0, 12)}… with a fresh DEK (v${newV}); purged v${detail.version}. Previously downloaded copies remain exposed.`);
+      const purgeRes = await apiFetch(`/api/v1/files/${fileId}/v/${detail.version}`, { method: "DELETE" });
+      if (!purgeRes.ok) {
+        setErrorBox({
+          title: "Recipient revoked, but old version purge failed",
+          detail: `New version v${newV} is active, but deleting v${detail.version} returned HTTP ${purgeRes.status}.`,
+        });
+      } else {
+        setInfoNotice(`Revoked ${revokeFpr.slice(0, 12)}… with a fresh DEK (v${newV}); purged v${detail.version}. Previously downloaded copies remain exposed.`);
+      }
       await loadFiles();
       await handleSelectFileRow(fileId);
     } finally {
@@ -728,6 +878,10 @@ export default function App() {
         const detailRes = await fetch(`/api/v1/files/${f.file_id}`, { headers: authHeaders() });
         const detail = await detailRes.json();
         if (!detailRes.ok) throw new Error(detail.detail ?? "Fetch failed");
+        const sharedRecipients = await resolveExistingRecipients(
+          detail.manifest.recipients as Array<{ fpr: string }>,
+          new Set([legacyIdentity.fpr, vaultIdentity.fpr])
+        );
         if (migrationMode === "re-wrap") {
           const rw = await runWorker({
             id: Date.now(),
@@ -736,20 +890,20 @@ export default function App() {
             targetOwner: vaultIdentity,
             legacyManifest: detail.manifest,
             legacySignature: base64ToBytes(detail.signature_b64),
-            targetRecipients: [],
+            targetRecipients: sharedRecipients,
           });
           if (!rw.ok || rw.type !== "rewrap") throw new Error(!rw.ok ? rw.error : "Re-wrap failed");
-          const revRes = await fetch(`/api/v1/files/${f.file_id}/revisions`, {
+          const revRes = await apiFetch(`/api/v1/files/${f.file_id}/revisions`, {
             method: "POST",
-            headers: authHeaders({ "Content-Type": "application/json", "If-Match": detail.etag }),
+            headers: { "Content-Type": "application/json", "If-Match": detail.etag },
             body: JSON.stringify({ manifest: rw.manifest, signature: rw.signatureB64 }),
           });
           if (!revRes.ok) throw new Error("Revision commit failed");
-          logs.push({ fileId: f.file_id, status: "done", detail: `re-wrapped to V1 (rev ${rw.manifest.revision})` });
+          logs.push({ fileId: f.file_id, status: "done", detail: `re-wrapped to V1 (rev ${rw.manifest.revision}, kept ${sharedRecipients.length} shared recipient(s))` });
         } else {
           const chunks: Uint8Array[] = [];
           for (let i = 0; i < detail.manifest.chunks.length; i++) {
-            const cRes = await fetch(`/api/v1/files/${f.file_id}/chunks/${i}`, { headers: authHeaders() });
+            const cRes = await apiFetch(`/api/v1/files/${f.file_id}/chunks/${i}`);
             if (!cRes.ok) throw new Error(`Missing chunk ${i}`);
             chunks.push(new Uint8Array(await cRes.arrayBuffer()));
           }
@@ -761,26 +915,38 @@ export default function App() {
             legacyManifest: detail.manifest,
             legacySignature: base64ToBytes(detail.signature_b64),
             legacyChunks: chunks,
-            targetRecipients: [],
+            targetRecipients: sharedRecipients,
           });
           if (!re.ok || re.type !== "reencrypt") throw new Error(!re.ok ? re.error : "Re-encrypt failed");
           const newV = re.manifest.version;
           for (let i = 0; i < re.chunks.length; i++) {
-            const up = await fetch(`/api/v1/files/${f.file_id}/v/${newV}/chunks/${i}`, {
+            const up = await apiFetch(`/api/v1/files/${f.file_id}/v/${newV}/chunks/${i}`, {
               method: "PUT",
-              headers: authHeaders({ "Content-Type": "application/octet-stream" }),
+              headers: { "Content-Type": "application/octet-stream" },
               body: re.chunks[i] as unknown as BodyInit,
             });
             if (!up.ok) throw new Error(`Upload v${newV} chunk ${i} failed`);
           }
-          const cm = await fetch(`/api/v1/files/${f.file_id}/v/${newV}/commit`, {
+          const cm = await apiFetch(`/api/v1/files/${f.file_id}/v/${newV}/commit`, {
             method: "POST",
-            headers: authHeaders({ "Content-Type": "application/json" }),
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ manifest: re.manifest, signature: re.signatureB64 }),
           });
           if (!cm.ok) throw new Error("Commit v+1 failed");
-          await fetch(`/api/v1/files/${f.file_id}/v/${detail.version}`, { method: "DELETE", headers: authHeaders() });
-          logs.push({ fileId: f.file_id, status: "done", detail: `re-encrypted to V1 v${newV}; purged v${detail.version}` });
+          const purgeRes = await apiFetch(`/api/v1/files/${f.file_id}/v/${detail.version}`, { method: "DELETE" });
+          if (!purgeRes.ok) {
+            logs.push({
+              fileId: f.file_id,
+              status: "warning",
+              detail: `re-encrypted to V1 v${newV} (kept ${sharedRecipients.length} shared recipient(s)), but purge of v${detail.version} failed (HTTP ${purgeRes.status})`,
+            });
+          } else {
+            logs.push({
+              fileId: f.file_id,
+              status: "done",
+              detail: `re-encrypted to V1 v${newV} (kept ${sharedRecipients.length} shared recipient(s)); purged v${detail.version}`,
+            });
+          }
         }
       } catch (err) {
         logs.push({ fileId: f.file_id, status: "failed", detail: `${err instanceof Error ? err.message : String(err)} (original kept)` });
@@ -845,15 +1011,32 @@ export default function App() {
 
   async function handleDownloadCbom() {
     if (!accessToken || !scanResult?.job_id) return;
-    const res = await fetch(`/api/v1/scans/${scanResult.job_id}/cbom`, { headers: authHeaders() });
-    if (!res.ok) return;
-    const blob = new Blob([await res.text()], { type: "application/vnd.cyclonedx+json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `cbom-${scanResult.job_id.slice(0, 8)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    setErrorBox(null);
+    try {
+      const res = await apiFetch(`/api/v1/scans/${scanResult.job_id}/cbom`);
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        let errorId: string | undefined;
+        try {
+          const err = await res.json();
+          detail = err.detail ?? err.title ?? detail;
+          errorId = err.error_id;
+        } catch {
+          // keep HTTP status text
+        }
+        setErrorBox({ title: "CBOM download failed", detail, error_id: errorId });
+        return;
+      }
+      const blob = new Blob([await res.text()], { type: "application/vnd.cyclonedx+json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `cbom-${scanResult.job_id.slice(0, 8)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setErrorBox({ title: "CBOM download failed", detail: err instanceof Error ? err.message : String(err) });
+    }
   }
 
   async function handleBrowserBench() {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections import defaultdict
 from typing import Any
 
@@ -12,12 +13,14 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from app.auth.domain import AuthenticationError
 from app.crypto.interfaces import VerificationError
 from app.db.session import session_scope
+from app.redis_client import AUTH_INVALIDATE_CHANNEL, EVENTS_CHANNEL_PREFIX
 
+logger = logging.getLogger("pqc.ws")
 router = APIRouter()
 
 
 class EventHub:
-    """In-process pub/sub hub forwarding scan/benchmark job progress to user sockets."""
+    """Pub/sub hub forwarding local and Redis job-progress events to user sockets."""
 
     def __init__(self) -> None:
         self._subscribers: dict[str, set[WebSocket]] = defaultdict(set)
@@ -45,10 +48,62 @@ class EventHub:
         for ws in dead:
             await self.unsubscribe(user_id, ws)
 
+    async def run_redis_bridge(self, redis_url: str, *, auth_service: Any | None = None) -> None:
+        """Subscribe to Redis events & auth cache invalidation channels until cancelled."""
+        try:
+            import redis.asyncio as aioredis  # type: ignore[import-untyped]
+        except Exception as exc:
+            logger.warning("redis.asyncio unavailable; pub/sub bridge disabled: %s", exc)
+            return
+
+        client = aioredis.from_url(redis_url, decode_responses=True)
+        pubsub = client.pubsub()
+        try:
+            await pubsub.psubscribe(f"{EVENTS_CHANNEL_PREFIX}*")
+            await pubsub.subscribe(AUTH_INVALIDATE_CHANNEL)
+            async for message in pubsub.listen():
+                mtype = message.get("type")
+                if mtype not in ("message", "pmessage"):
+                    continue
+                channel = str(message.get("channel", ""))
+                raw_data = message.get("data")
+                if not isinstance(raw_data, str):
+                    continue
+                try:
+                    payload = json.loads(raw_data)
+                except ValueError:
+                    logger.warning("Ignoring malformed JSON on Redis channel %s", channel)
+                    continue
+                if channel == AUTH_INVALIDATE_CHANNEL:
+                    if auth_service is not None:
+                        auth_service.invalidate_caches()
+                        logger.info("Invalidated auth caches via Redis broadcast")
+                    continue
+                if channel.startswith(EVENTS_CHANNEL_PREFIX):
+                    user_id = channel[len(EVENTS_CHANNEL_PREFIX):]
+                    if user_id and isinstance(payload, dict):
+                        await self.publish(user_id, payload)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Redis pub/sub bridge stopped: %s", exc)
+        finally:
+            try:
+                await pubsub.close()
+                await client.aclose()
+            except Exception:
+                logger.debug("Ignoring Redis pub/sub close error during shutdown", exc_info=True)
+
 
 @router.websocket("/ws/events")
 async def ws_events(websocket: WebSocket) -> None:
     """Authenticate strictly via first JSON message: `{"type":"auth","token":"..."}`."""
+    allowed_origins: set[str] = websocket.app.state.allowed_origins
+    origin = websocket.headers.get("origin")
+    if not origin or origin not in allowed_origins:
+        await websocket.close(code=1008, reason="Origin not allowed")
+        return
+
     await websocket.accept()
     user_id: str | None = None
     hub: EventHub = websocket.app.state.event_hub

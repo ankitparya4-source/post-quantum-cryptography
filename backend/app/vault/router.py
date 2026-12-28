@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,20 +19,38 @@ from app.vault.domain import (
     VaultPreconditionError,
     VaultValidationError,
 )
-from app.vault.service import VaultService
+from app.vault.service import MAX_CHUNK_BYTES, VaultService
 
 router = APIRouter(prefix="/api/v1", tags=["vault"])
 
 
+async def _read_bounded_chunk(request: Request, max_bytes: int) -> bytes:
+    """Stream chunk upload up to max_bytes without buffering unbounded payloads."""
+    cl = request.headers.get("content-length")
+    if cl is not None:
+        try:
+            declared = int(cl)
+        except ValueError as exc:
+            raise VaultValidationError("Invalid Content-Length header") from exc
+        if declared < 0 or declared > max_bytes:
+            raise VaultValidationError(f"Chunk exceeds maximum size of {max_bytes} bytes")
+    buf = bytearray()
+    async for part in request.stream():
+        buf.extend(part)
+        if len(buf) > max_bytes:
+            raise VaultValidationError(f"Chunk exceeds maximum size of {max_bytes} bytes")
+    return bytes(buf)
+
+
 class PutKeysRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    suite: str
-    kem_pk: str
-    sig_pk: str
-    enc_private: str
+    suite: str = Field(min_length=1, max_length=16)
+    kem_pk: str = Field(min_length=1, max_length=8192)
+    sig_pk: str = Field(min_length=1, max_length=16384)
+    enc_private: str = Field(min_length=1, max_length=32768)
     kdf_params: dict[str, Any]
-    recovery_blob: str
-    fpr: str = Field(min_length=64, max_length=64)
+    recovery_blob: str = Field(min_length=1, max_length=32768)
+    fpr: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
 
 
 class InitFileRequest(BaseModel):
@@ -128,7 +146,7 @@ async def upload_chunk(
     session: AsyncSession = Depends(get_db),
     vault: VaultService = Depends(get_vault_service),
 ) -> dict[str, Any]:
-    payload = await request.body()
+    payload = await _read_bounded_chunk(request, MAX_CHUNK_BYTES)
     return await vault.put_chunk(
         session, actor=actor, file_id=file_id, version=version, chunk_n=chunk_n, payload=payload
     )
@@ -158,12 +176,14 @@ async def commit_file(
 
 @router.get("/files")
 async def list_files(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     actor: AuthUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
     vault: VaultService = Depends(get_vault_service),
 ) -> dict[str, Any]:
-    items = await vault.list_files(session, actor=actor)
-    return {"files": [asdict(i) for i in items]}
+    items = await vault.list_files(session, actor=actor, limit=limit, offset=offset)
+    return {"files": [asdict(i) for i in items], "limit": limit, "offset": offset}
 
 
 @router.get("/files/{file_id}")

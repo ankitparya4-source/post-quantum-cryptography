@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -74,6 +75,15 @@ def compute_user_fingerprint(suite: str, kem_pk: bytes, sig_pk: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _strict_positive_int(raw: Any, label: str) -> int:
+    if not isinstance(raw, int) or isinstance(raw, bool) or raw < 1:
+        raise EnvelopeError(f"Manifest {label} must be a positive integer")
+    return raw
+
+
 @dataclass(frozen=True, slots=True)
 class ManifestRecipient:
     fpr: str
@@ -118,21 +128,47 @@ class VaultManifest:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> VaultManifest:
         try:
-            recipients = tuple(
-                ManifestRecipient(fpr=str(r["fpr"]), wrapped_dek=str(r["wrapped_dek"]))
-                for r in data["recipients"]
-            )
-            version = int(data["version"])
-            revision = int(data["revision"])
-            chunk_size = int(data["chunk_size"])
-            chunks = tuple(str(c) for c in data["chunks"])
+            raw_recipients = data["recipients"]
+            if not isinstance(raw_recipients, list) or not raw_recipients:
+                raise EnvelopeError("Manifest must include at least one recipient")
+            seen_fprs: set[str] = set()
+            rec_list: list[ManifestRecipient] = []
+            for r in raw_recipients:
+                if not isinstance(r, dict):
+                    raise EnvelopeError("Manifest recipient entry must be an object")
+                fpr = r["fpr"]
+                wrapped = r["wrapped_dek"]
+                if not isinstance(fpr, str) or not _HEX64_RE.fullmatch(fpr):
+                    raise EnvelopeError(f"Invalid recipient fingerprint: {fpr!r}")
+                if fpr in seen_fprs:
+                    raise EnvelopeError(f"Duplicate recipient fingerprint in manifest: {fpr}")
+                if not isinstance(wrapped, str) or not wrapped:
+                    raise EnvelopeError("Recipient wrapped_dek must be a non-empty string")
+                seen_fprs.add(fpr)
+                rec_list.append(ManifestRecipient(fpr=fpr, wrapped_dek=wrapped))
+            recipients = tuple(rec_list)
+
+            version = _strict_positive_int(data["version"], "version")
+            revision = _strict_positive_int(data["revision"], "revision")
+            chunk_size = _strict_positive_int(data["chunk_size"], "chunk_size")
+
+            raw_chunks = data["chunks"]
+            if not isinstance(raw_chunks, list) or not raw_chunks:
+                raise EnvelopeError("Manifest must reference at least one chunk")
+            chunk_list: list[str] = []
+            for c in raw_chunks:
+                if not isinstance(c, str) or not _HEX64_RE.fullmatch(c):
+                    raise EnvelopeError(f"Invalid chunk SHA-256 hex digest: {c!r}")
+                chunk_list.append(c)
+            chunks = tuple(chunk_list)
+
+            owner_fpr = data["owner_fpr"]
+            if not isinstance(owner_fpr, str) or not _HEX64_RE.fullmatch(owner_fpr):
+                raise EnvelopeError(f"Invalid owner_fpr: {owner_fpr!r}")
+        except EnvelopeError:
+            raise
         except (KeyError, TypeError, ValueError) as exc:
             raise EnvelopeError(f"Malformed vault manifest: {exc}") from exc
-
-        if version < 1 or revision < 1 or chunk_size < 1:
-            raise EnvelopeError("Manifest version, revision, and chunk_size must be positive")
-        if not chunks:
-            raise EnvelopeError("Manifest must reference at least one chunk")
 
         raw_cs = data.get("content_suite")
         return cls(
@@ -140,7 +176,7 @@ class VaultManifest:
             file_id=str(data["file_id"]),
             version=version,
             revision=revision,
-            owner_fpr=str(data["owner_fpr"]),
+            owner_fpr=owner_fpr,
             chunk_size=chunk_size,
             chunks=chunks,
             meta_ct=str(data["meta_ct"]),

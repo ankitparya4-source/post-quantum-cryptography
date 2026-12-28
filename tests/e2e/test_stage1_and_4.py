@@ -62,8 +62,20 @@ def test_ws_events_first_message_auth_and_reject_invalid(tmp_path: Path) -> None
         blob_root=tmp_path / "blobs",
     )
     with TestClient(app) as client:
+        # Missing or disallowed Origin rejected before accept with code 1008
+        with pytest.raises(Exception) as exc_missing:
+            with client.websocket_connect("/ws/events"):
+                pass
+        assert getattr(exc_missing.value, "code", None) == 1008
+
+        with pytest.raises(Exception) as exc_evil:
+            with client.websocket_connect("/ws/events", headers={"origin": "https://evil.example"}):
+                pass
+        assert getattr(exc_evil.value, "code", None) == 1008
+
+        ws_headers = {"origin": "https://localhost:8443"}
         # Bad first message rejected with close code 4401
-        with client.websocket_connect("/ws/events") as ws:
+        with client.websocket_connect("/ws/events", headers=ws_headers) as ws:
             ws.send_json({"type": "hello"})
             msg = ws.receive()
             assert msg["type"] == "websocket.close"
@@ -74,7 +86,7 @@ def test_ws_events_first_message_auth_and_reject_invalid(tmp_path: Path) -> None
         assert r.status_code == 201
         tok = client.post("/api/v1/auth/login", json={"email": "ws@test.dev", "password": "WsStrongPassword!123"}).json()["access_token"]
 
-        with client.websocket_connect("/ws/events") as ws:
+        with client.websocket_connect("/ws/events", headers=ws_headers) as ws:
             ws.send_json({"type": "auth", "token": tok})
             ready = ws.receive_json()
             assert ready["type"] == "ready"

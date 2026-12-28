@@ -19,9 +19,28 @@ from app.scanner.domain import (
     SSRFBlockedError,
     UnsafeArchiveError,
 )
+from app.scanner.repo_scanner import MAX_ARCHIVE_BYTES
 from app.scanner.service import ScannerService
 
 router = APIRouter(prefix="/api/v1", tags=["scanner"])
+
+
+async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
+    """Stream request body up to max_bytes without buffering unbounded payloads."""
+    cl = request.headers.get("content-length")
+    if cl is not None:
+        try:
+            declared = int(cl)
+        except ValueError as exc:
+            raise ScannerError("Invalid Content-Length header") from exc
+        if declared < 0 or declared > max_bytes:
+            raise UnsafeArchiveError(f"Archive exceeds {max_bytes} byte limit")
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            raise UnsafeArchiveError(f"Archive exceeds {max_bytes} byte limit")
+    return bytes(buf)
 
 
 class CreateScanRequest(BaseModel):
@@ -71,7 +90,7 @@ async def scan_repo_archive(
     session: AsyncSession = Depends(get_db),
     scanner: ScannerService = Depends(get_scanner_service),
 ) -> dict[str, Any]:
-    archive_bytes = await request.body()
+    archive_bytes = await _read_bounded_body(request, MAX_ARCHIVE_BYTES)
     assumptions = HNDLAssumptions(
         data_lifetime_years=data_lifetime_y,
         migration_years=migration_y,

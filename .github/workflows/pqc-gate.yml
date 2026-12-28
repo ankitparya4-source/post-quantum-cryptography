@@ -18,7 +18,7 @@ jobs:
           python-version: "3.15"
       - name: Install backend dependencies
         run: pip install -e "./backend[dev]"
-      - name: Run S1-S6 backend tests
+      - name: Run S1-S6 + Phase 1-6 backend tests
         run: python -m pytest -v tests/vectors tests/e2e
       - name: Run pqc-scan CBOM policy gate
         run: |
@@ -32,6 +32,66 @@ jobs:
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: pqc-results.sarif
+
+  postgres-17-migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: pqc
+          POSTGRES_USER: pqc
+          POSTGRES_PASSWORD: ci_only_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U pqc -d pqc"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgresql+asyncpg://pqc:ci_only_test_password@127.0.0.1:5432/pqc
+      REDIS_URL: redis://127.0.0.1:6379/0
+      AUTO_CREATE_SCHEMA: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+      - name: Install backend dependencies
+        run: pip install -e "./backend[dev]"
+      - name: Run Alembic upgrade -> downgrade -> upgrade on PostgreSQL 17
+        working-directory: backend
+        run: |
+          alembic upgrade head
+          alembic downgrade base
+          alembic upgrade head
+      - name: Verify PostgreSQL RLS policies enabled
+        working-directory: backend
+        run: |
+          python -c "
+          import asyncio, os
+          from sqlalchemy import text
+          from sqlalchemy.ext.asyncio import create_async_engine
+          async def check():
+              engine = create_async_engine(os.environ['DATABASE_URL'])
+              async with engine.connect() as conn:
+                  res = await conn.execute(text(\"SELECT tablename FROM pg_tables WHERE schemaname='public' AND rowsecurity=true\"))
+                  tables = sorted(r[0] for r in res.fetchall())
+                  expected = sorted(['user_keys','files','file_access','scans','findings','cboms'])
+                  assert tables == expected, f'RLS mismatch: {tables} != {expected}'
+              await engine.dispose()
+          asyncio.run(check())
+          "
 
   web-crypto-and-ui:
     runs-on: ubuntu-latest

@@ -5,14 +5,16 @@ Pure business logic: no FastAPI requests, headers, cookies, or HTTPException imp
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import secrets
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import cast
+from typing import Any, Literal, cast
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.domain import (
@@ -26,7 +28,8 @@ from app.auth.domain import (
     Role,
     TokenPair,
 )
-from app.auth.passwords import hash_password, verify_password
+from app.auth.mfa import build_otpauth_uri, generate_totp_secret, verify_totp
+from app.auth.passwords import dummy_verify_password, hash_password, verify_password
 from app.crypto.jws import (
     ALLOWED_JWT_ALGS,
     PQC_JWT_ALGS,
@@ -72,6 +75,8 @@ class AuthService:
         audience: str = JWT_AUDIENCE,
         access_ttl_seconds: int = ACCESS_TTL_SECONDS,
         refresh_ttl_seconds: int = REFRESH_TTL_SECONDS,
+        on_config_changed: Any | None = None,
+        admin_mfa_required: bool = False,
     ) -> None:
         self._kek = kek
         self._telemetry = telemetry
@@ -79,6 +84,8 @@ class AuthService:
         self._audience = audience
         self._access_ttl = access_ttl_seconds
         self._refresh_ttl = refresh_ttl_seconds
+        self._on_config_changed = on_config_changed
+        self._admin_mfa_required = admin_mfa_required
         # Hot-path read-through caches to keep JWT verify p95 well under 5 ms
         self._key_cache: dict[str, VerifyingKeyRecord] = {}
         self._active_private_cache: tuple[str, TokenAlg, bytes] | None = None
@@ -103,14 +110,24 @@ class AuthService:
                 changed_by="system",
             )
             session.add(cfg)
-            await session.flush()
+            try:
+                await session.flush()
+            except IntegrityError:
+                await session.rollback()
+                cfg_res = await session.execute(
+                    select(CryptoConfig).order_by(CryptoConfig.revision.desc()).limit(1)
+                )
+                cfg = cfg_res.scalar_one()
 
         key_res = await session.execute(
             select(SigningKey).where(SigningKey.status == "active").limit(1)
         )
         active_key = key_res.scalar_one_or_none()
         if active_key is None:
-            active_key = await self._create_signing_key(session, cast(TokenAlg, cfg.mode))
+            try:
+                active_key = await self._create_signing_key(session, cast(TokenAlg, cfg.mode))
+            except IntegrityError:
+                await session.rollback()
 
         await self._refresh_caches(session)
         return self._config_cache  # type: ignore[return-value]
@@ -148,7 +165,7 @@ class AuthService:
                 kid=k.kid,
                 alg=cast(TokenAlg, k.alg),
                 public_key=k.public,
-                status=cast("TokenAlg", k.status),  # type: ignore[arg-type]
+                status=cast(Literal["active", "retiring", "revoked"], k.status),
                 retire_at_epoch=retire_epoch,
             )
             if k.status == "active":
@@ -184,10 +201,11 @@ class AuthService:
         existing = await session.execute(select(User).where(User.email == norm_email))
         if existing.scalar_one_or_none() is not None:
             raise ConflictError("An account with this email already exists")
+        pw_hash = await asyncio.to_thread(hash_password, password)
         user = User(
             id=str(uuid.uuid4()),
             email=norm_email,
-            pw_hash=hash_password(password),
+            pw_hash=pw_hash,
             role=role,
         )
         session.add(user)
@@ -205,7 +223,10 @@ class AuthService:
         norm_email = email.strip().lower()
         res = await session.execute(select(User).where(User.email == norm_email))
         user = res.scalar_one_or_none()
-        if user is None or not verify_password(user.pw_hash, password):
+        if user is None:
+            await asyncio.to_thread(dummy_verify_password, password)
+            raise AuthenticationError("Invalid email or password")
+        if not await asyncio.to_thread(verify_password, user.pw_hash, password):
             raise AuthenticationError("Invalid email or password")
 
         auth_user = AuthUser(id=user.id, email=user.email, role=cast(Role, user.role))
@@ -275,34 +296,44 @@ class AuthService:
         if not raw_refresh_token:
             raise AuthenticationError("Missing refresh token")
         token_hash = _hash_refresh_token(raw_refresh_token)
-        res = await session.execute(select(RefreshToken).where(RefreshToken.hash == token_hash))
-        row = res.scalar_one_or_none()
-        if row is None:
-            raise AuthenticationError("Invalid refresh token")
-
         now_dt = datetime.now(timezone.utc)
-        if row.revoked_at is not None:
-            # Reuse detection: commit family revocation + audit log BEFORE raising 401,
-            # otherwise the request transaction rollback would undo containment.
-            await session.execute(
-                update(RefreshToken)
-                .where(RefreshToken.family == row.family, RefreshToken.revoked_at.is_(None))
-                .values(revoked_at=now_dt)
+        # Atomically claim the refresh token so concurrent requests cannot both rotate it.
+        claim_res = await session.execute(
+            update(RefreshToken)
+            .where(
+                RefreshToken.hash == token_hash,
+                RefreshToken.revoked_at.is_(None),
+                RefreshToken.expires_at > now_dt,
             )
-            session.add(
-                AuditLog(
-                    actor=row.user_id,
-                    action="auth.refresh_reuse_detected",
-                    object=f"family:{row.family}",
+            .values(revoked_at=now_dt)
+        )
+        if claim_res.rowcount == 1:
+            row_res = await session.execute(select(RefreshToken).where(RefreshToken.hash == token_hash))
+            row = row_res.scalar_one()
+        else:
+            row_res = await session.execute(select(RefreshToken).where(RefreshToken.hash == token_hash))
+            row = row_res.scalar_one_or_none()
+            if row is None:
+                raise AuthenticationError("Invalid refresh token")
+            if row.revoked_at is not None:
+                # Reuse detection: commit family revocation + audit log BEFORE raising 401,
+                # otherwise the request transaction rollback would undo containment.
+                await session.execute(
+                    update(RefreshToken)
+                    .where(RefreshToken.family == row.family, RefreshToken.revoked_at.is_(None))
+                    .values(revoked_at=now_dt)
                 )
-            )
-            await session.commit()
-            raise AuthenticationError("Refresh token reuse detected; session family revoked")
-
-        if _as_utc(row.expires_at) <= now_dt:
+                session.add(
+                    AuditLog(
+                        actor=row.user_id,
+                        action="auth.refresh_reuse_detected",
+                        object=f"family:{row.family}",
+                    )
+                )
+                await session.commit()
+                raise AuthenticationError("Refresh token reuse detected; session family revoked")
             raise AuthenticationError("Refresh token expired")
 
-        row.revoked_at = now_dt
         user_res = await session.execute(select(User).where(User.id == row.user_id))
         user = user_res.scalar_one_or_none()
         if user is None:
@@ -440,7 +471,54 @@ class AuthService:
         await session.flush()
         await self._refresh_caches(session)
         assert self._config_cache is not None
+        if self._on_config_changed is not None:
+            self._on_config_changed(self._config_cache.revision)
         return self._config_cache
+
+    async def enroll_mfa(self, session: AsyncSession, *, actor: AuthUser) -> dict[str, str]:
+        """Provision a fresh TOTP secret for the authenticated user (not yet active until verified)."""
+        res = await session.execute(select(User).where(User.id == actor.id))
+        user = res.scalar_one_or_none()
+        if user is None:
+            raise AuthenticationError("Account not found")
+        secret = generate_totp_secret()
+        user.mfa_secret = secret
+        user.mfa_enabled = False
+        session.add(AuditLog(actor=actor.id, action="auth.mfa_enroll", object=f"user:{actor.id}"))
+        await session.flush()
+        return {
+            "secret": secret,
+            "otpauth_uri": build_otpauth_uri(secret=secret, email=user.email),
+        }
+
+    async def verify_and_enable_mfa(
+        self, session: AsyncSession, *, actor: AuthUser, totp_code: str
+    ) -> dict[str, bool]:
+        res = await session.execute(select(User).where(User.id == actor.id))
+        user = res.scalar_one_or_none()
+        if user is None or not user.mfa_secret:
+            raise AuthenticationError("MFA has not been enrolled")
+        if not verify_totp(user.mfa_secret, totp_code):
+            raise AuthenticationError("Invalid TOTP code")
+        user.mfa_enabled = True
+        session.add(AuditLog(actor=actor.id, action="auth.mfa_enabled", object=f"user:{actor.id}"))
+        await session.flush()
+        return {"mfa_enabled": True}
+
+    async def require_mfa_step_up(
+        self, session: AsyncSession, *, actor: AuthUser, totp_code: str | None
+    ) -> None:
+        """Enforce TOTP step-up when user has MFA enabled OR ADMIN_MFA_REQUIRED=true."""
+        res = await session.execute(select(User).where(User.id == actor.id))
+        user = res.scalar_one_or_none()
+        if user is None:
+            raise AuthenticationError("Account not found")
+        if not user.mfa_enabled and not self._admin_mfa_required:
+            return
+        if not user.mfa_enabled or not user.mfa_secret:
+            raise AuthorizationError("Admin MFA enrollment is required for this operation")
+        if not verify_totp(user.mfa_secret, totp_code):
+            raise AuthenticationError("Valid X-TOTP-Code header required")
 
     async def list_public_jwks(self, session: AsyncSession, *, now_epoch: int | None = None) -> dict[str, list[dict[str, str]]]:
         await self._ensure_caches(session)
